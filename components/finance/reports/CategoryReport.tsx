@@ -1,13 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { View, StyleSheet, ScrollView } from 'react-native';
+import { View, StyleSheet, ScrollView, Pressable } from 'react-native';
 import { Text } from '@/components/base/Text';
 import { useTransactionService } from '@/services/business/TransactionService';
+import { useCategoryService } from '@/services/business/CategoryService';
+import { cashTotals } from '@/services/business/insights';
+import { expenseAmount, type Transaction } from '@/services/database/schemas/Transaction';
+import { openTransactions } from './ReportUI';
 import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
 
 interface CategorySummary {
-  categoryId: number;
+  categoryId: number | null;
   categoryName: string;
-  total: number;
+  income: number;
+  expense: number;
   count: number;
 }
 
@@ -16,39 +21,48 @@ interface CategoryReportProps {
 }
 
 export function CategoryReport({ month }: CategoryReportProps) {
-  const { databaseService } = useDatabaseSetup();
+  const { databaseService, isReady } = useDatabaseSetup();
   const [categorySummaries, setCategorySummaries] = useState<CategorySummary[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  const transactionService = React.useMemo(
-    () => databaseService ? useTransactionService(databaseService) : null,
-    [databaseService]
-  );
+  const transactionService = useTransactionService(databaseService);
+  const categoryService = useCategoryService(databaseService);
+  const year = month.getFullYear();
+  const number = month.getMonth() + 1;
 
   useEffect(() => {
-    if (!transactionService) return;
+    if (!isReady) return;
+    let active = true;
 
     const loadCategoryData = async () => {
       try {
         setIsLoading(true);
         
-        const startDate = new Date(month.getFullYear(), month.getMonth(), 1);
-        const endDate = new Date(month.getFullYear(), month.getMonth() + 1, 0);
-        
-        const summaries = await transactionService.getTransactionsSummaryByCategory(
-          startDate.toISOString(),
-          endDate.toISOString()
-        );
-        setCategorySummaries(summaries);
+        const [rows, categories] = await Promise.all([
+          transactionService.getTransactionsByMonth(year, number), categoryService.getCategories(),
+        ]);
+        if (!active) return;
+        const groups = new Map<number | null, Transaction[]>();
+        for (const row of rows) {
+          if (row.type === 'transfer' && !expenseAmount(row)) continue;
+          const items = groups.get(row.categoryId) ?? [];
+          items.push(row);
+          groups.set(row.categoryId, items);
+        }
+        setCategorySummaries(Array.from(groups, ([categoryId, items]) => ({
+          categoryId, categoryName: categories.find(c => c.id === categoryId)?.name ?? '未分类',
+          ...cashTotals(items), count: items.length,
+        })).sort((a, b) => b.expense - a.expense || b.income - a.income));
       } catch (error) {
         console.error('加载分类报告失败:', error);
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     };
 
     loadCategoryData();
-  }, [transactionService, month]);
+    return () => { active = false; };
+  }, [transactionService, categoryService, year, number, isReady]);
 
   if (isLoading) {
     return (
@@ -63,20 +77,18 @@ export function CategoryReport({ month }: CategoryReportProps) {
       <View style={styles.section}>
         <Text variant="title" style={styles.sectionTitle}>分类统计</Text>
         {categorySummaries.map((summary) => (
-          <View key={summary.categoryId} style={styles.categoryCard}>
+          <Pressable key={summary.categoryId ?? 'none'} style={styles.categoryCard}
+            disabled={summary.categoryId == null}
+            onPress={() => summary.categoryId != null && openTransactions({ year, month: number }, { categoryId: summary.categoryId })}>
             <View style={styles.categoryHeader}>
               <Text style={styles.categoryName}>{summary.categoryName}</Text>
               <Text style={styles.transactionCount}>{summary.count}笔交易</Text>
             </View>
             <View style={styles.amountContainer}>
-              <Text style={[
-                styles.amount,
-                summary.total > 0 ? styles.income : styles.expense
-              ]}>
-                ¥{Math.abs(summary.total).toFixed(2)}
-              </Text>
+              {summary.income > 0 && <Text style={[styles.amount, styles.income]}>收入 ¥{summary.income.toFixed(2)}</Text>}
+              {summary.expense > 0 && <Text style={[styles.amount, styles.expense]}>支出 ¥{summary.expense.toFixed(2)}</Text>}
             </View>
-          </View>
+          </Pressable>
         ))}
       </View>
     </ScrollView>
@@ -139,4 +151,4 @@ const styles = StyleSheet.create({
   expense: {
     color: '#FF3B30',
   },
-}); 
+});

@@ -7,7 +7,8 @@ import { useAccountService } from '@/services/business/AccountService';
 import { useGoalService } from '@/services/business/GoalService';
 import { useAccountMonthlyBalanceService } from '@/services/business/AccountMonthlyBalanceService';
 import { useTransactionUpdate, useBudgetUpdate, useCategoryUpdate } from '@/hooks/useDatabaseEvent';
-import type { Transaction } from '@/services/database/schemas/Transaction';
+import { expenseAmount, type Transaction } from '@/services/database/schemas/Transaction';
+import { parseTransactionDate } from '@/utils/transactionDate';
 import type { Budget } from '@/services/database/schemas/Budget';
 import type { Category } from '@/services/database/schemas/Category';
 import type { Account } from '@/services/database/schemas/Account';
@@ -92,18 +93,18 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const isLoadingRef = useRef(false);
   const isRefreshingRef = useRef(false);
 
-  const [transactionService] = useState(() => useTransactionService(databaseService));
-  const [budgetService] = useState(() => useBudgetService(databaseService));
-  const [categoryService] = useState(() => useCategoryService(databaseService));
-  const [accountService] = useState(() => useAccountService(databaseService));
-  const [goalService] = useState(() => useGoalService(databaseService));
-  const [accountMonthlyBalanceService] = useState(() => useAccountMonthlyBalanceService(databaseService));
+  const transactionService = useTransactionService(databaseService);
+  const budgetService = useBudgetService(databaseService);
+  const categoryService = useCategoryService(databaseService);
+  const accountService = useAccountService(databaseService);
+  const goalService = useGoalService(databaseService);
+  const accountMonthlyBalanceService = useAccountMonthlyBalanceService(databaseService);
 
   const loadTransactions = useCallback(async () => {
     try {
       if (!isReady || !transactionService) return;
       setIsLoadingTransactions(true);
-      const data = await transactionService.getTransactionsWithCategory();
+      const data = await transactionService.getRecentTransactions(3);
       setTransactions(data);
     } catch (error) {
       console.error('Failed to load transactions:', error);
@@ -219,21 +220,15 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       startOfWeek.setDate(today.getDate() + mondayOffset);
       startOfWeek.setHours(0, 0, 0, 0);
 
-      const dailyExpenses = await Promise.all(
-        Array.from({ length: 7 }).map(async (_, index) => {
-          const date = new Date(startOfWeek);
-          date.setDate(startOfWeek.getDate() + index);
-          const nextDate = new Date(date);
-          nextDate.setDate(date.getDate() + 1);
-
-          const pad = (n: number) => String(n).padStart(2, '0');
-          const dateStr = `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`;
-          const nextDateStr = `${nextDate.getFullYear()}-${pad(nextDate.getMonth()+1)}-${pad(nextDate.getDate())}`;
-
-          const txns = await transactionService.getTransactionsByDateRange(dateStr, nextDateStr);
-          return txns.reduce((sum, t) => t.type === 'expense' ? sum + t.amount : sum, 0);
-        })
-      );
+      const end = new Date(startOfWeek);
+      end.setDate(end.getDate() + 7);
+      const padDay = (d: Date, n: number) => new Date(d.getTime() + n * 86400000).toISOString().slice(0, 10);
+      const week = await transactionService.getTransactionsByDateRange(padDay(startOfWeek, -1), padDay(end, 2));
+      const dailyExpenses = Array<number>(7).fill(0);
+      for (const t of week) {
+        const local = parseTransactionDate(t.date);
+        if (local >= startOfWeek && local < end) dailyExpenses[(local.getDay() + 6) % 7] += expenseAmount(t);
+      }
 
       setChartData({
         labels: ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
@@ -370,4 +365,4 @@ export function useFinance() {
     throw new Error('useFinance must be used within a FinanceProvider');
   }
   return context;
-} 
+}

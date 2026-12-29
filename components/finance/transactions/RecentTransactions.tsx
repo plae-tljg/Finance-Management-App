@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, useWindowDimensions } from 'react-native';
 import { Text } from '@/components/base/Text';
 import { Card } from '@/components/base/Card';
 import { EmptyState } from '@/components/base/EmptyState';
@@ -10,7 +10,10 @@ import { router } from 'expo-router';
 import theme from '@/theme';
 
 function RecentTransactionsBase() {
-  const { transactions, isLoadingTransactions } = useFinance();
+  const { transactions, accounts, categories, isLoadingTransactions } = useFinance();
+  const { width } = useWindowDimensions();
+  const accountNames = new Map(accounts.map(a => [a.id, a.name]));
+  const categoryById = new Map(categories.map(c => [c.id, c]));
   
   const recentTransactions = transactions.slice(0, 3);
 
@@ -18,40 +21,32 @@ function RecentTransactionsBase() {
     router.push('/transaction');
   };
 
-  if (isLoadingTransactions) {
-    return (
-      <Card style={styles.card}>
-        <View style={styles.sectionHeader}>
-          <Text variant="subtitle">最近交易</Text>
-          <TouchableOpacity onPress={handleViewAll}>
-            <Text style={styles.viewAll}>查看全部</Text>
-          </TouchableOpacity>
-        </View>
-        <View style={styles.loadingContainer}>
-          <Text style={styles.loadingText}>加载中...</Text>
-        </View>
-      </Card>
-    );
-  }
-
   return (
     <Card style={styles.card}>
       <View style={styles.sectionHeader}>
-        <Text variant="subtitle">最近交易</Text>
-        <TouchableOpacity onPress={handleViewAll}>
+        <Text style={styles.title}>最近交易</Text>
+        <TouchableOpacity onPress={handleViewAll} hitSlop={10}>
           <Text style={styles.viewAll}>查看全部</Text>
         </TouchableOpacity>
       </View>
-      <View style={styles.transactionsContainer}>
+      <View>
         {recentTransactions.length > 0 ? (
           recentTransactions.map((transaction) => (
             <TransactionItem
               key={transaction.id}
-              transaction={transaction}
-              onDelete={() => {}}
+              transaction={{
+                ...transaction,
+                categoryName: transaction.categoryId == null ? undefined : categoryById.get(transaction.categoryId)?.name,
+                categoryIcon: transaction.categoryId == null ? undefined : categoryById.get(transaction.categoryId)?.icon,
+                accountName: transaction.accountId == null ? undefined : accountNames.get(transaction.accountId),
+                toAccountName: transaction.toAccountId == null ? undefined : accountNames.get(transaction.toAccountId),
+              }}
               showActions={false}
+              compact={width < 365}
             />
           ))
+        ) : isLoadingTransactions ? (
+          <Text style={styles.loadingText}>加载中…</Text>
         ) : (
           <EmptyState
             compact
@@ -70,41 +65,27 @@ function RecentTransactionsBase() {
 const styles = StyleSheet.create({
   card: {
     padding: theme.spacing.lg,
-    margin: theme.spacing.sm,
-    borderRadius: theme.borderRadius.md,
+    paddingBottom: theme.spacing.sm,
+    borderRadius: theme.borderRadius.lg,
   },
+  title: { fontSize: theme.fontSize.md, color: theme.colors.text, fontWeight: theme.fontWeight.semibold },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: theme.spacing.md,
+    marginBottom: theme.spacing.xs,
   },
   viewAll: {
-    color: theme.colors.primary,
+    color: theme.colors.primaryDark,
     fontSize: theme.fontSize.sm,
-  },
-  transactionsContainer: {
-    gap: theme.spacing.sm,
-  },
-  loadingContainer: {
-    padding: theme.spacing.xl,
-    alignItems: 'center',
   },
   loadingText: {
     color: theme.colors.textSecondary,
     fontSize: theme.fontSize.sm,
   },
-  emptyContainer: {
-    padding: theme.spacing.xl,
-    alignItems: 'center',
-  },
-  emptyText: {
-    color: theme.colors.textSecondary,
-    fontSize: theme.fontSize.sm,
-  }
 });
 
 export const RecentTransactions = withDataLoading(RecentTransactionsBase, {
   loadingMessage: "加载最近交易...",
   errorMessage: "加载交易失败"
-}); 
+});

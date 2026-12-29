@@ -1,7 +1,10 @@
-import { Account, AccountFields, UpdatableFields } from '../schemas/Account';
-import { AccountQueries } from '../schemas/Account';
+import { Account, AccountFields, AccountQueries, isTrackingEnabled, UpdatableFields } from '../schemas/Account';
 import { BaseRepository } from './BaseRepository';
 import { QueryExecutor } from '../types';
+
+function fromRow(account: Account): Account {
+  return { ...account, isActive: Boolean(account.isActive ?? true), trackingEnabled: isTrackingEnabled(account) };
+}
 
 export class AccountRepository implements BaseRepository<Account> {
   constructor(private db: QueryExecutor) {}
@@ -11,21 +14,22 @@ export class AccountRepository implements BaseRepository<Account> {
       AccountQueries.FIND_BY_ID,
       [id]
     );
-    return result.rows._array[0] || null;
+    const row = result.rows._array[0];
+    return row ? fromRow(row) : null;
   }
 
   async findAll(): Promise<Account[]> {
     const result = await this.db.executeQuery<Account>(
       AccountQueries.FIND_ALL
     );
-    return result.rows._array;
+    return result.rows._array.map(fromRow);
   }
 
   async findActive(): Promise<Account[]> {
     const result = await this.db.executeQuery<Account>(
       AccountQueries.FIND_ACTIVE
     );
-    return result.rows._array;
+    return result.rows._array.map(fromRow).filter(account => account.isActive);
   }
 
   async findByType(type: Account['type']): Promise<Account[]> {
@@ -33,7 +37,7 @@ export class AccountRepository implements BaseRepository<Account> {
       AccountQueries.FIND_BY_TYPE,
       [type]
     );
-    return result.rows._array;
+    return result.rows._array.map(fromRow).filter(account => account.isActive && account.type === type);
   }
 
   async create(account: Omit<Account, 'id' | 'createdAt' | 'updatedAt'>): Promise<Account> {
@@ -46,17 +50,19 @@ export class AccountRepository implements BaseRepository<Account> {
         account.color,
         account.balance ?? 0,
         account.isActive ? 1 : 0,
-        account.sortOrder ?? 0
+        account.sortOrder ?? 0,
+        isTrackingEnabled(account) ? 1 : 0,
       ]
     );
 
     if (!result.insertId) {
-      throw new Error('Failed to create account');
+      throw new Error('创建账户失败');
     }
 
     return {
       id: result.insertId,
       ...account,
+      trackingEnabled: isTrackingEnabled(account),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
@@ -70,7 +76,7 @@ export class AccountRepository implements BaseRepository<Account> {
 
     Object.entries(entity).forEach(([field, value]) => {
       if (value !== undefined && AccountFields.UPDATABLE.includes(field as UpdatableFields)) {
-        if (field === 'isActive') {
+        if (field === 'isActive' || field === 'trackingEnabled') {
           updates.values.push(value ? 1 : 0);
         } else {
           updates.values.push(value);
@@ -101,20 +107,5 @@ export class AccountRepository implements BaseRepository<Account> {
       AccountQueries.COUNT_ALL
     );
     return result.rows._array[0]?.count ?? 0;
-  }
-
-  async updateBalance(id: number, balance: number): Promise<boolean> {
-    const result = await this.db.executeQuery(
-      AccountQueries.UPDATE_BALANCE,
-      [balance, id]
-    );
-    return (result.changes ?? 0) > 0;
-  }
-
-  async adjustBalance(id: number, amount: number): Promise<boolean> {
-    const account = await this.findById(id);
-    if (!account) return false;
-    const newBalance = account.balance + amount;
-    return this.updateBalance(id, newBalance);
   }
 }

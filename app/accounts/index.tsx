@@ -6,8 +6,9 @@ import { EmptyState } from '@/components/base/EmptyState';
 import { PageTemplate } from '@/components/base/PageTemplate';
 import { AccountForm } from '@/components/accounts/AccountForm';
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import theme from '@/theme';
-import type { Account } from '@/services/database/schemas/Account';
+import { isTrackedAccount, type Account } from '@/services/database/schemas/Account';
 
 const AccountItem = memo(function AccountItem({ account, onEdit }: { account: Account; onEdit: (a: Account) => void }) {
   const getTypeLabel = (type: Account['type']) => {
@@ -30,9 +31,11 @@ const AccountItem = memo(function AccountItem({ account, onEdit }: { account: Ac
         <Text style={styles.accountName}>{account.name}</Text>
         <Text style={styles.accountType}>{getTypeLabel(account.type)}</Text>
       </View>
-      <View style={styles.accountBalance}>
-        <Text style={styles.balanceText}>¥{account.balance.toFixed(2)}</Text>
-        <TouchableOpacity onPress={() => onEdit(account)}>
+      <View style={styles.accountActions}>
+        <Text style={isTrackedAccount(account) ? styles.link : styles.accountType}>
+          {!account.isActive ? '已停用' : isTrackedAccount(account) ? '参与对账' : '仅记账'}
+        </Text>
+        <TouchableOpacity accessibilityLabel={`编辑${account.name}`} onPress={() => onEdit(account)} hitSlop={10}>
           <Ionicons name="pencil" size={20} color={theme.colors.textSecondary} />
         </TouchableOpacity>
       </View>
@@ -41,6 +44,7 @@ const AccountItem = memo(function AccountItem({ account, onEdit }: { account: Ac
 });
 
 export default function AccountsPage() {
+  const router = useRouter();
   const { accounts, isLoadingAccounts, loadAccounts } = useFinance();
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
@@ -64,6 +68,11 @@ export default function AccountsPage() {
     setSelectedAccount(null);
   }, []);
 
+  const handleSaved = useCallback(() => {
+    handleModalClose();
+    void loadAccounts();
+  }, [handleModalClose, loadAccounts]);
+
   if (isLoadingAccounts) {
     return (
       <PageTemplate title="加载中..." showBack={false}>
@@ -79,7 +88,7 @@ export default function AccountsPage() {
       title="账户管理"
       scrollable={false}
       rightAccessory={
-        <TouchableOpacity onPress={handleAdd}>
+        <TouchableOpacity onPress={handleAdd} accessibilityLabel="新增账户">
           <Ionicons name="add-circle" size={28} color={theme.colors.primary} />
         </TouchableOpacity>
       }
@@ -89,6 +98,12 @@ export default function AccountsPage() {
         renderItem={({ item }) => <AccountItem account={item} onEdit={handleEdit} />}
         keyExtractor={(item) => item.id.toString()}
         contentContainerStyle={styles.listContainer}
+        ListHeaderComponent={
+          <TouchableOpacity style={styles.reconcile} onPress={() => router.push('/accounts/monthly-balances')}>
+            <Text style={styles.link}>月度对账 ›</Text>
+            <Text style={styles.accountType}>银行账户默认参与。点铅笔可更改，关闭后保留历史余额。</Text>
+          </TouchableOpacity>
+        }
         ListEmptyComponent={
           <EmptyState
             icon="🏦"
@@ -107,11 +122,11 @@ export default function AccountsPage() {
         onRequestClose={handleModalClose}
       >
         <View style={styles.modalContainer}>
-          <AccountForm
+          {modalVisible && <AccountForm
             account={selectedAccount}
-            onSuccess={handleModalClose}
+            onSuccess={handleSaved}
             onCancel={handleModalClose}
-          />
+          />}
         </View>
       </Modal>
     </PageTemplate>
@@ -119,9 +134,6 @@ export default function AccountsPage() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',
@@ -134,13 +146,11 @@ const styles = StyleSheet.create({
   listContainer: {
     padding: theme.spacing.lg,
   },
-  addButtonContainer: {
-    alignItems: 'flex-end',
-    paddingHorizontal: theme.spacing.lg,
-    marginBottom: theme.spacing.sm,
-  },
-  addButton: {
-    padding: theme.spacing.xs,
+  reconcile: {
+    marginBottom: theme.spacing.lg,
+    backgroundColor: theme.colors.surface,
+    padding: theme.spacing.md,
+    borderRadius: theme.borderRadius.md,
   },
   accountItem: {
     flexDirection: 'row',
@@ -173,12 +183,12 @@ const styles = StyleSheet.create({
     color: theme.colors.textSecondary,
     marginTop: 2,
   },
-  accountBalance: {
+  accountActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.md,
   },
-  balanceText: {
+  link: {
     fontSize: theme.fontSize.md,
     fontWeight: theme.fontWeight.semibold,
     color: theme.colors.primary,

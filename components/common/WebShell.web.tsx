@@ -43,21 +43,22 @@ const NAV_ITEMS: NavItem[] = [
     title: '详情',
     icon: 'list',
     href: '/details',
-    match: (p) => p.startsWith('/details') || p.startsWith('/reports') || p.startsWith('/transaction') || p.startsWith('/budget') || p.startsWith('/accounts'),
+    match: (p) => ['/details', '/reports', '/transaction', '/accounts/monthly-balances', '/inbox', '/activity']
+      .some(route => p.startsWith(route)) || (p.startsWith('/budget') && !p.startsWith('/budget/defaults')),
   },
   {
     id: 'add',
     title: '添加',
     icon: 'add-circle',
     href: '/add',
-    match: (p) => p.startsWith('/add') || p.startsWith('/transaction/'),
+    match: (p) => p.startsWith('/add'),
   },
   {
     id: 'options',
     title: '选项',
     icon: 'menu',
     href: '/options',
-    match: (p) => p.startsWith('/options') || p.startsWith('/settings') || p.startsWith('/categories') || p.startsWith('/goals'),
+    match: (p) => ['/options', '/settings', '/categories', '/goals', '/assistant', '/accounts', '/budget/defaults'].some(route => p.startsWith(route)),
   },
 ];
 
@@ -101,26 +102,28 @@ function WebShellInner({ children }: { children: React.ReactNode }) {
 
   return (
     <View style={styles.outer}>
-      <View style={styles.topBar}>
-        <View style={styles.brand}>
+      <View style={[styles.topBar, !isWide && styles.compactBar]}>
+        {isWide && <View style={styles.brand}>
           <Ionicons name="wallet" size={20} color={theme.colors.primary} />
           <Text style={styles.brandText}>财务助手 · Web 模式</Text>
-        </View>
+        </View>}
         <View style={styles.navRow}>
           {NAV_ITEMS.map((item) => {
             const active = item.id === activeId;
             return (
               <TouchableOpacity
                 key={item.id}
-                style={[styles.navItem, active && styles.navItemActive]}
+                accessibilityRole="link"
+                accessibilityState={{ selected: active }}
+                style={[styles.navItem, !isWide && styles.compactItem, active && styles.navItemActive]}
                 onPress={() => handleNav(item)}
                 activeOpacity={0.7}
               >
-                <Ionicons
+                {width >= 370 && <Ionicons
                   name={item.icon}
                   size={18}
                   color={active ? theme.colors.white : theme.colors.textSecondary}
-                />
+                />}
                 <Text
                   style={[
                     styles.navItemText,
@@ -133,7 +136,7 @@ function WebShellInner({ children }: { children: React.ReactNode }) {
             );
           })}
         </View>
-        <View style={styles.statusPill}>
+        {(isWide || !isReady) && <View style={styles.statusPill}>
           <View
             style={[
               styles.statusDot,
@@ -149,7 +152,7 @@ function WebShellInner({ children }: { children: React.ReactNode }) {
           <Text style={styles.statusText}>
             {isReady ? '已连接' : error ? '未连接' : '连接中'}
           </Text>
-        </View>
+        </View>}
       </View>
 
       <View style={styles.scrollArea}>
@@ -203,7 +206,7 @@ function ErrorPanel({ error, onRetry }: { error: Error; onRetry: () => Promise<v
       <View style={panelStyles.tips}>
         <Text style={panelStyles.tip}>• 手机上的 Web 模式开关是否已打开？</Text>
         <Text style={panelStyles.tip}>• 手机和电脑是否在同一个 Wi-Fi？</Text>
-        <Text style={panelStyles.tip}>• URL 是否包含 <Text style={panelStyles.mono}>?token=</Text> 参数？</Text>
+        <Text style={panelStyles.tip}>• 请从手机复制本次 Web 模式的完整链接，或重新扫码。</Text>
         <Text style={panelStyles.tip}>
           • 如果上面都没问题，点下面的按钮再试一次
         </Text>
@@ -244,6 +247,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  compactBar: { paddingHorizontal: 8, paddingVertical: 6, gap: 4 },
+  compactItem: { flex: 1, paddingHorizontal: 2, justifyContent: 'center', minHeight: 44 },
   brandText: {
     fontSize: theme.fontSize.md,
     fontWeight: theme.fontWeight.semibold,

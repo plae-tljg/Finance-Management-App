@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useEffect, useState } from 'react';
-import { View, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import { View, StyleSheet, TouchableOpacity } from 'react-native';
 import { Text } from '@/components/base/Text';
 import { useCategoryService } from '@/services/business/CategoryService';
 import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
@@ -8,19 +8,21 @@ import type { Category } from '@/services/database/schemas/Category';
 import theme from '@/theme';
 
 interface CategoryInputProps {
+  type?: Category['type'];
   selectedId: number | null;
   onSelect: (category: { id: number; name: string } | null) => void;
 }
 
-export const CategoryInput = memo(function CategoryInput({ selectedId, onSelect }: CategoryInputProps) {
+export const CategoryInput = memo(function CategoryInput({ selectedId, onSelect, type }: CategoryInputProps) {
   const { isReady, databaseService } = useDatabaseSetup();
-  const [categories, setCategories] = useState<Category[]>([]);
+  const categoryService = useCategoryService(databaseService);
+  const [all, setCategories] = useState<Category[]>([]);
+  const categories = type ? all.filter(c => c.type === type) : all;
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     const loadCategories = async () => {
       if (!databaseService || !isReady) return;
-      const categoryService = useCategoryService(databaseService);
       // Picker hides retired categories — getActiveCategories filters
       // isActive = 1. The "categories management" page uses findAll()
       // directly so it can see (and re-activate) retired rows.
@@ -29,7 +31,7 @@ export const CategoryInput = memo(function CategoryInput({ selectedId, onSelect 
       setIsLoading(false);
     };
     loadCategories();
-  }, [databaseService, isReady]);
+  }, [databaseService, isReady, categoryService]);
 
   const handleSelect = useCallback((category: Category) => {
     onSelect(selectedId === category.id ? null : category);
@@ -40,67 +42,41 @@ export const CategoryInput = memo(function CategoryInput({ selectedId, onSelect 
   }
 
   return (
-    <View style={styles.container}>
+    <View>
       <Text style={styles.label}>类别</Text>
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.contentContainer}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={categories.length > 6}
-      >
-        <View style={styles.grid}>
-          {categories.map((category) => (
-            <TouchableOpacity
-              key={category.id}
-              style={[
-                styles.categoryItem,
-                selectedId === category.id && styles.selectedCategory
-              ]}
-              onPress={() => handleSelect(category)}
-            >
-              <Text style={[
-                styles.categoryName,
-                selectedId === category.id && styles.selectedCategoryName
-              ]}>
-                {category.name}
-              </Text>
-            </TouchableOpacity>
-          ))}
-          {categories.length % 3 !== 0 &&
-            Array.from({ length: 3 - (categories.length % 3) }).map((_, index) => (
-              <View key={`placeholder-${index}`} style={styles.placeholderItem} />
-            ))
-          }
-        </View>
-      </ScrollView>
+      <View style={styles.grid}>
+        {categories.map(category => (
+          <TouchableOpacity key={category.id} accessibilityRole="button"
+            accessibilityState={{ selected: selectedId === category.id }}
+            style={[styles.categoryItem, selectedId === category.id && styles.selectedCategory]}
+            onPress={() => handleSelect(category)}>
+            <Text style={[styles.categoryName, selectedId === category.id && styles.selectedCategoryName]}>
+              {category.name}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
     </View>
   );
 });
 
 const styles = StyleSheet.create({
-  container: {},
   label: {
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.medium,
     color: theme.colors.textSecondary,
     marginBottom: theme.spacing.sm,
   },
-  scrollView: {
-    // Tall enough for three rows so the most common categories are visible
-    // without scrolling; the scroll indicator shows there is more below.
-    maxHeight: 172,
-  },
-  contentContainer: {
-    padding: 4,
-  },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-between',
+    columnGap: '2%',
   },
   categoryItem: {
+    minHeight: 42,
+    justifyContent: 'center',
     padding: 6,
-    backgroundColor: '#f5f5f5',
+    backgroundColor: '#F0F3F8',
     borderRadius: 6,
     width: '32%',
     marginBottom: 6,
@@ -109,15 +85,11 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.primary,
   },
   categoryName: {
-    fontSize: 12,
+    fontSize: theme.fontSize.sm,
     color: theme.colors.text,
     textAlign: 'center',
   },
   selectedCategoryName: {
     color: theme.colors.white,
-  },
-  placeholderItem: {
-    width: '32%',
-    marginBottom: 6,
   },
 });

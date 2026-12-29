@@ -1,5 +1,7 @@
 import React, { useEffect, useState, useCallback, memo } from 'react';
-import { StyleSheet, View, TouchableOpacity, Alert } from 'react-native';
+import { StyleSheet, View, TouchableOpacity, Alert, Platform } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { parseTransactionDate } from '@/utils/transactionDate';
 import { Text } from '@/components/base/Text';
 import type { Transaction } from '@/services/database/schemas/Transaction';
 import { router } from 'expo-router';
@@ -14,21 +16,27 @@ interface TransactionItemProps {
     categoryIcon?: string;
     accountName?: string;
     accountIcon?: string;
+    toAccountName?: string;
   };
   onDelete?: () => void;
   showActions?: boolean;
+  compact?: boolean;
 }
 
 export const TransactionItem: React.FC<TransactionItemProps> = memo(({
   transaction,
   onDelete,
-  showActions = true
+  showActions = true,
+  compact = false,
 }) => {
   const { databaseService } = useDatabaseSetup();
   const transactionService = useTransactionService(databaseService);
   const categoryService = useCategoryService(databaseService);
   const [categoryName, setCategoryName] = useState(transaction.categoryName || '未分类');
   const [categoryIcon, setCategoryIcon] = useState(transaction.categoryIcon || '📦');
+  const transfer = transaction.type === 'transfer';
+  const from = transaction.accountName || (transaction.accountId == null ? '未知账户' : `账户 #${transaction.accountId}`);
+  const to = transaction.toAccountName || (transaction.toAccountId == null ? '未知账户' : `账户 #${transaction.toAccountId}`);
 
   useEffect(() => {
     if (transaction.categoryName) {
@@ -61,113 +69,110 @@ export const TransactionItem: React.FC<TransactionItemProps> = memo(({
     });
   }, [transaction.id]);
 
-  const handleDelete = useCallback(async () => {
-    Alert.alert(
-      '删除交易',
-      '确定要删除这笔交易吗？',
-      [
-        {
-          text: '取消',
-          style: 'cancel'
-        },
-        {
-          text: '确定',
-          onPress: async () => {
-            try {
-              if (!transactionService) {
-                throw new Error('交易服务未初始化');
-              }
-              const success = await transactionService.deleteTransaction(transaction.id);
-              if (success) {
-                onDelete?.();
-              } else {
-                throw new Error('删除交易失败');
-              }
-            } catch (error) {
-              console.error('删除交易失败:', error);
-              Alert.alert('错误', '删除交易失败，请重试');
-            }
-          }
-        }
-      ]
-    );
-  }, [transactionService, transaction.id, onDelete]);
+  const handleDelete = () => {
+    const remove = async () => {
+      try {
+        if (!await transactionService.deleteTransaction(transaction.id)) throw new Error('删除交易失败');
+        onDelete?.();
+      } catch {
+        alert('删除交易失败，请重试');
+      }
+    };
+    const message = `确定要删除「${transaction.name}」吗？`;
+    if (Platform.OS === 'web') {
+      if (window.confirm(message)) void remove();
+      return;
+    }
+    Alert.alert('删除交易', message, [
+      { text: '取消', style: 'cancel' },
+      { text: '删除', style: 'destructive', onPress: remove },
+    ]);
+  };
 
   return (
-    <TouchableOpacity onPress={handlePress} style={styles.container}>
-      <View style={styles.iconContainer}>
-        <Text style={styles.icon}>{categoryIcon}</Text>
-      </View>
-
-      <View style={styles.content}>
-        <View style={styles.info}>
-          <Text style={styles.name} numberOfLines={1}>
-            {transaction.name || transaction.description || categoryName}
-          </Text>
-          {transaction.description && transaction.name && (
-            <Text style={styles.description} numberOfLines={1}>
-              {transaction.description}
+    <View style={[styles.container, !showActions && styles.recent]}>
+      <TouchableOpacity accessibilityRole="button" accessibilityHint="编辑交易" onPress={handlePress} style={styles.row}>
+        {!compact && <View style={styles.iconContainer}>
+          <Text style={styles.icon}>{transfer ? '⇄' : categoryIcon}</Text>
+        </View>}
+        <View style={styles.content}>
+          <View style={styles.info}>
+            <Text style={styles.name} numberOfLines={2}>
+              {transaction.name || transaction.description || categoryName}
             </Text>
-          )}
-          <View style={styles.metaRow}>
-            <Text style={styles.category}>{categoryName}</Text>
-            <Text style={styles.separator}>•</Text>
-            <Text style={styles.date}>
-              {new Date(transaction.date).toLocaleDateString()}
+            {transaction.description && transaction.name && (
+              <Text style={styles.description} numberOfLines={1}>{transaction.description}</Text>
+            )}
+            {!showActions ? (
+              <Text variant="caption" style={styles.category}>
+                {transfer ? `${from} → ${to}` : `${categoryName} · ${from}`} · {parseTransactionDate(transaction.date).toLocaleDateString()}
+              </Text>
+            ) : (
+              <>
+                <View style={styles.metaRow}>
+                  <Text style={styles.category} numberOfLines={1}>{transfer ? '转账' : categoryName}</Text>
+                  <Text style={styles.separator}>•</Text>
+                  <Text style={styles.date}>{parseTransactionDate(transaction.date).toLocaleDateString()}</Text>
+                </View>
+                <Text variant="caption" style={styles.description} numberOfLines={2}>
+                  {transfer ? `${from} → ${to}` : from}
+                </Text>
+              </>
+            )}
+          </View>
+          <View style={styles.amountContainer}>
+            <Text style={[styles.amount, transfer ? styles.transfer : transaction.type === 'expense' ? styles.expense : styles.income]}>
+              {transfer ? '' : transaction.type === 'expense' ? '-' : '+'}¥{transaction.amount.toFixed(2)}
             </Text>
+            {transfer && !!transaction.fee && (
+              <Text style={[styles.accountName, styles.expense]}>手续费 ¥{transaction.fee.toFixed(2)}</Text>
+            )}
+            {(showActions || !!transaction.paymentMethod) && (
+              <Text style={styles.accountName} numberOfLines={1}>{transaction.paymentMethod || '支付方式未知'}</Text>
+            )}
           </View>
         </View>
-
-        <View style={styles.amountContainer}>
-          <Text style={[
-            styles.amount,
-            transaction.type === 'expense' ? styles.expense : styles.income
-          ]}>
-            {transaction.type === 'expense' ? '-' : '+'}
-            ¥{transaction.amount.toFixed(2)}
-          </Text>
-          {transaction.accountIcon && (
-            <Text style={styles.accountIcon}>{transaction.accountIcon}</Text>
-          )}
-        </View>
-      </View>
-
+      </TouchableOpacity>
       {showActions && (
-        <View style={styles.actionButtons}>
-          <TouchableOpacity
-            style={[styles.actionButton, styles.editButton]}
-            onPress={handlePress}
-          >
-            <Text style={styles.actionButtonText}>编辑</Text>
+        <View>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={`再记一笔：${transaction.name}`}
+            style={styles.actionButton}
+            onPress={() => router.push({ pathname: '/transaction/[id]', params: { id: transaction.id, reuse: '1' } })}>
+            <Ionicons name="copy-outline" size={18} color={theme.colors.primaryDark} />
           </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.actionButton, styles.deleteButton]}
-            onPress={handleDelete}
-          >
-            <Text style={styles.actionButtonText}>删除</Text>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={`删除${transaction.name}`}
+            style={styles.actionButton} onPress={handleDelete}>
+            <Ionicons name="trash-outline" size={18} color={theme.colors.textSecondary} />
           </TouchableOpacity>
         </View>
       )}
-    </TouchableOpacity>
+    </View>
   );
 });
 
 TransactionItem.displayName = 'TransactionItem';
 
 const styles = StyleSheet.create({
+  recent: { paddingLeft: 0, backgroundColor: 'transparent', borderBottomWidth: StyleSheet.hairlineWidth },
   container: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: theme.colors.surface,
-    padding: theme.spacing.md,
+    paddingLeft: theme.spacing.md,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.borderLight,
   },
+  row: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: theme.spacing.md,
+  },
   iconContainer: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: theme.colors.background,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#EDF3FF',
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: theme.spacing.md,
@@ -183,6 +188,7 @@ const styles = StyleSheet.create({
   },
   info: {
     flex: 1,
+    marginRight: theme.spacing.sm,
   },
   name: {
     fontSize: theme.fontSize.md,
@@ -200,7 +206,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   category: {
-    fontSize: theme.fontSize.sm,
+    flexShrink: 1,
+    fontSize: theme.fontSize.xs,
     color: theme.colors.textSecondary,
   },
   separator: {
@@ -209,45 +216,34 @@ const styles = StyleSheet.create({
     marginHorizontal: theme.spacing.xs,
   },
   date: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.textTertiary,
+    fontSize: theme.fontSize.xs,
+    color: theme.colors.textSecondary,
   },
   amountContainer: {
     alignItems: 'flex-end',
   },
   amount: {
+    fontVariant: ['tabular-nums'],
     fontSize: theme.fontSize.md,
     fontWeight: theme.fontWeight.semibold,
   },
   expense: {
-    color: theme.colors.expense,
+    color: '#B93631',
   },
   income: {
-    color: theme.colors.income,
+    color: '#147947',
   },
-  accountIcon: {
-    fontSize: 14,
+  transfer: { color: theme.colors.primaryDark },
+  accountName: {
+    fontSize: theme.fontSize.xs,
+    maxWidth: 100,
+    color: theme.colors.textSecondary,
     marginTop: 2,
   },
-  actionButtons: {
-    flexDirection: 'row',
-    marginLeft: theme.spacing.sm,
-  },
   actionButton: {
-    paddingVertical: theme.spacing.xs,
-    paddingHorizontal: theme.spacing.sm,
-    borderRadius: theme.borderRadius.sm,
-    marginLeft: theme.spacing.xs,
-  },
-  editButton: {
-    backgroundColor: theme.colors.primary,
-  },
-  deleteButton: {
-    backgroundColor: theme.colors.danger,
-  },
-  actionButtonText: {
-    color: theme.colors.white,
-    fontSize: theme.fontSize.xs,
-    fontWeight: theme.fontWeight.medium,
+    width: 44,
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 });

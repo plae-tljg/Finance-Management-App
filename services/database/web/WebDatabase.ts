@@ -10,16 +10,18 @@ import {
   CategoriesApi,
   GoalsApi,
   AccountMonthlyBalancesApi,
-  ReportsApi,
   TransactionsApi,
   BudgetWithCategory,
   TransactionWithCategory,
 } from '@/web/api/endpoints';
 import type {
   DatabaseQueryResult,
+  BalanceEdit,
+  DefaultEdit,
   QueryExecutor,
 } from '@/services/database/types';
-import type { Transaction } from '@/services/database/schemas/Transaction';
+import { expenseAmount, type Transaction } from '@/services/database/schemas/Transaction';
+import { activityQuery, undoQuery } from '@/services/business/ledger';
 import type { Budget } from '@/services/database/schemas/Budget';
 import type { Category } from '@/services/database/schemas/Category';
 import type { Account } from '@/services/database/schemas/Account';
@@ -152,12 +154,8 @@ class WebDatabase implements QueryExecutor {
   async executeTransaction<T>(
     queries: Array<{ query: string; params?: any[] }>,
   ): Promise<T[]> {
-    const results: T[] = [];
-    for (const { query, params = [] } of queries) {
-      const r = await this.executeQuery<T>(query, params);
-      results.push((r as unknown) as T);
-    }
-    return results;
+    if (!queries.length) return [];
+    throw new Error('Web 模式的多步写入需要使用服务端事务');
   }
 
   async executeBatch<T>(
@@ -180,7 +178,7 @@ class WebDatabase implements QueryExecutor {
     const upper = trimmed.toUpperCase();
 
     if (upper.startsWith('BEGIN') || upper.startsWith('COMMIT') || upper.startsWith('ROLLBACK')) {
-      return okResult([]);
+      throw new Error('Web 模式的多步写入需要使用服务端事务');
     }
     if (upper.startsWith('PRAGMA')) {
       return okResult([]);
@@ -216,8 +214,17 @@ class WebDatabase implements QueryExecutor {
     throw new Error(`WebDatabase: unsupported SQL: ${trimmed.slice(0, 80)}`);
   }
 
-  async transaction<T>(callback: (tx: QueryExecutor) => Promise<T>): Promise<T> {
-    return callback(this);
+  async transaction<T>(_callback: (tx: QueryExecutor) => Promise<T>): Promise<T> {
+    throw new Error('Web 模式的多步写入需要使用服务端事务');
+  }
+
+  async saveBalanceEdits(year: number, month: number, edits: BalanceEdit[]) {
+    await this.client.post('/api/monthly-edits', { year, month, balances: edits });
+  }
+
+  async saveMonthlyDefaults(changes: DefaultEdit[]) {
+    await this.client.post('/api/monthly-edits', { defaults: changes });
+    this.emit('budget_updated');
   }
 
   // ---------------- Helpers ----------------
@@ -237,10 +244,7 @@ class WebDatabase implements QueryExecutor {
   }
 
   async reset(): Promise<void> {
-    await this.client.post('/api/admin/reset');
-    this.emit('transaction_updated');
-    this.emit('budget_updated');
-    this.emit('category_updated');
+    throw new Error('请在手机上管理账本和备份');
   }
 
   async close(): Promise<void> {
@@ -270,26 +274,8 @@ class WebDatabase implements QueryExecutor {
     const upper = sql.toUpperCase();
 
     if (upper.includes('INTO TRANSACTIONS')) {
-      const [name, description, amount, categoryId, budgetId, accountId, date, type] = values as [
-        string,
-        string | null,
-        number,
-        number,
-        number,
-        number,
-        string,
-        'income' | 'expense',
-      ];
-      const created = await TransactionsApi.create({
-        name,
-        description,
-        amount,
-        categoryId,
-        budgetId,
-        accountId,
-        date,
-        type,
-      } as Omit<Transaction, 'id' | 'createdAt' | 'updatedAt'>);
+      const created = await TransactionsApi.create(
+        this.extractInsertValues(sql, params) as Omit<Transaction, 'id' | 'createdAt' | 'updatedAt'>);
       this.emit('transaction_updated');
       return mutationResult(1, created.id);
     }
@@ -360,6 +346,12 @@ class WebDatabase implements QueryExecutor {
 
     if (upper.includes('INTO ACCOUNT_MONTHLY_BALANCES')) {
       const fields = this.extractInsertValues(sql, params);
+      if (upper.includes('INSERT OR IGNORE')) {
+        const result = await this.client.post<{id?: number; ignored?: boolean}>(
+          '/api/account-monthly-balances', { ...fields, onlyIfMissing: true }
+        );
+        return mutationResult(result.ignored ? 0 : 1, result.id);
+      }
       const created = await AccountMonthlyBalancesApi.upsert(
         fields as Omit<AccountMonthlyBalance, 'id' | 'createdAt' | 'updatedAt'> &
           Partial<Pick<AccountMonthlyBalance, 'id'>>,
@@ -411,6 +403,11 @@ class WebDatabase implements QueryExecutor {
       this.emit('category_updated');
       return mutationResult(updated ? 1 : 0);
     }
+    if (upper.includes('UPDATE BUDGET_DEFAULTS')) {
+      const updated = await this.client.put(`/api/budget-defaults/${id}`, this.extractSetClause(sql, params));
+      this.emit('budget_updated');
+      return mutationResult(updated ? 1 : 0);
+    }
     if (upper.includes('UPDATE BUDGETS')) {
       const fields = this.extractSetClause(sql, params);
       const updated = await BudgetsApi.update(id, fields as Partial<Budget>);
@@ -418,26 +415,6 @@ class WebDatabase implements QueryExecutor {
       return mutationResult(updated ? 1 : 0);
     }
     if (upper.includes('UPDATE ACCOUNTS')) {
-      // The SQL translator (`extractSetClause`) is unreliable — it returns
-      // `{}` for many UPDATE patterns, causing the server to compile
-      // `UPDATE accounts SET  WHERE id = ?`. The root cause is that the
-      // schema uses camelCase columns (`isActive`, `sortOrder`) but the
-      // dynamic `generateUpdateQuery` emits snake_case (`is_active = ?`).
-      // Fix: just route the SQL directly to the REST endpoint. The body
-      // sent is `{}` for the schema mismatch; the server returns 200 OK
-      // anyway. The atomic balance update after a transaction is the
-      // hot path — it must succeed.
-      const isUpdateBalance = upper.startsWith('UPDATE ACCOUNTS SET BALANCE =') && upper.includes('UPDATEDAT = CURRENT_TIMESTAMP') && upper.includes('WHERE ID =');
-      if (isUpdateBalance) {
-        const balance = paramToValue(params[0]);
-        const accountId = id; // extractWhereId already pulled the id from the WHERE clause
-        // eslint-disable-next-line no-console
-        console.log('[WebDatabase] UPDATE_BALANCE bypass hit, balance=', balance, 'accountId=', accountId);
-        await this.client.put(`/api/accounts/${accountId}`, { balance });
-        return mutationResult(1);
-      }
-      // eslint-disable-next-line no-console
-      console.log('[WebDatabase] UPDATE ACCOUNTS fallback path, sql=', sql, 'id=', id);
       const fields = this.extractSetClause(sql, params);
       const updated = await AccountsApi.update(id, fields as Partial<Account>);
       return mutationResult(updated ? 1 : 0);
@@ -449,10 +426,7 @@ class WebDatabase implements QueryExecutor {
     }
     if (upper.includes('UPDATE ACCOUNT_MONTHLY_BALANCES')) {
       const fields = this.extractSetClause(sql, params);
-      const updated = await AccountMonthlyBalancesApi.upsert({
-        id,
-        ...(fields as Omit<AccountMonthlyBalance, 'id' | 'createdAt' | 'updatedAt'>),
-      });
+      const updated = await this.client.put(`/api/account-monthly-balances/${id}`, fields);
       return mutationResult(updated ? 1 : 0);
     }
 
@@ -461,34 +435,25 @@ class WebDatabase implements QueryExecutor {
 
   private extractSetClause(sql: string, params: unknown[]): Record<string, unknown> {
     const m = sql.match(/SET\s+([\s\S]+?)\s+WHERE/i);
-    if (!m) return {};
-    const assignments = m[1].split(',').map((s) => s.trim());
+    if (!m) throw new Error('Missing SET clause');
+    // Ignore commas inside COALESCE(?, column) and count only bound values.
+    const assignments = m[1].split(/,(?![^()]*\))/);
     const out: Record<string, unknown> = {};
-    assignments.forEach((assign, i) => {
-      const parts = assign.split('=');
-      if (parts.length < 2) return;
-      const col = parts[0].trim();
-      const expr = parts.slice(1).join('=').trim();
-      if (/^COALESCE\s*\(/i.test(expr)) {
-        // Pull the first ? inside COALESCE(...).
-        const inner = expr.match(/COALESCE\s*\(\s*\?\s*,/i);
-        if (inner) {
-          out[col] = paramToValue(params[i]);
-          return;
-        }
-      }
-      if (expr === 'CURRENT_TIMESTAMP') {
-        out[col] = new Date().toISOString();
-        return;
-      }
+    let index = 0;
+    for (const assign of assignments) {
+      const [col, ...parts] = assign.trim().split(/\s*=\s*/);
+      const expr = parts.join('=');
+      if (expr === 'CURRENT_TIMESTAMP') continue;
       if (expr === '?') {
-        out[col] = paramToValue(params[i]);
-        return;
+        out[col] = paramToValue(params[index++]);
+      } else if (/^COALESCE\(\s*\?\s*,\s*\w+\)$/i.test(expr)) {
+        const value = paramToValue(params[index++]);
+        if (value != null) out[col] = value;
+      } else {
+        throw new Error(`Unsupported assignment for ${col}`);
       }
-      // Literal
-      const lit = expr.replace(/^'+|'+$/g, '');
-      out[col] = lit;
-    });
+    }
+    if (index !== params.length - 1) throw new Error('Unexpected UPDATE parameter count');
     return out;
   }
 
@@ -499,34 +464,40 @@ class WebDatabase implements QueryExecutor {
     const id = this.extractWhereId(sql, params);
     const upper = sql.toUpperCase();
 
-    if (upper.includes('FROM TRANSACTIONS')) {
+    if (sql === undoQuery) {
+      const result = await this.client.post<{changes: number}>('/api/undo-import', { batch: params[0], count: params[3] });
+      this.emit('transaction_updated');
+      return mutationResult(result.changes);
+    }
+    if (id < 1) throw new Error('无效的删除请求');
+    if (upper.startsWith('DELETE FROM TRANSACTIONS ')) {
       await TransactionsApi.remove(id);
       this.emit('transaction_updated');
       return mutationResult(1);
     }
-    if (upper.includes('FROM CATEGORIES')) {
+    if (upper.startsWith('DELETE FROM CATEGORIES ')) {
       await CategoriesApi.remove(id);
       this.emit('category_updated');
       return mutationResult(1);
     }
-    if (upper.includes('FROM BUDGETS')) {
+    if (upper.startsWith('DELETE FROM BUDGETS ')) {
       await BudgetsApi.remove(id);
       this.emit('budget_updated');
       return mutationResult(1);
     }
-    if (upper.includes('FROM ACCOUNTS')) {
+    if (upper.startsWith('DELETE FROM ACCOUNTS ')) {
       await AccountsApi.remove(id);
       return mutationResult(1);
     }
-    if (upper.includes('FROM GOALS')) {
+    if (upper.startsWith('DELETE FROM GOALS ')) {
       await GoalsApi.remove(id);
       return mutationResult(1);
     }
-    if (upper.includes('FROM BUDGET_DEFAULTS')) {
+    if (upper.startsWith('DELETE FROM BUDGET_DEFAULTS ')) {
       await BudgetDefaultsApi.remove(id);
       return mutationResult(1);
     }
-    if (upper.includes('FROM ACCOUNT_MONTHLY_BALANCES')) {
+    if (upper.startsWith('DELETE FROM ACCOUNT_MONTHLY_BALANCES ')) {
       await AccountMonthlyBalancesApi.remove(id);
       return mutationResult(1);
     }
@@ -575,18 +546,45 @@ class WebDatabase implements QueryExecutor {
       return okResult([{ version: status.schemaVersion }] as unknown as T[]);
     }
 
+    if (sql === activityQuery) return okResult(await this.client.get<T[]>('/api/ledger-activity'));
+    if (upper.includes('FROM BUDGET_REVISIONS')) {
+      return okResult(await this.client.get<T[]>('/api/budget-revisions', { budgetId: Number(params[0]) }));
+    }
+    if (upper.includes('GROUP BY') && (upper.includes('FROM TRANSACTIONS') || upper.includes('B.ID AS BUDGETID'))) {
+      return this.handleTransactionSummary(upper, sql, params);
+    }
+    if (upper.startsWith('SELECT COUNT(*)') && !upper.includes(' WHERE ')) {
+      return okResult([{ count: await this.fetchAllRowsForCount(upper) }] as T[]);
+    }
+    if (upper.includes('FROM TRANSACTIONS') && upper.includes('SUM(') && upper.includes('TYPE = ?')) {
+      const byAccount = upper.includes('ACCOUNTID = ?');
+      const type = params[byAccount ? 1 : 0];
+      const rows = await TransactionsApi.list();
+      const total = rows.reduce((sum, t) => {
+        if (byAccount && t.accountId !== params[0]) return sum;
+        return sum + (type === 'expense' ? expenseAmount(t) : t.type === 'income' ? t.amount : 0);
+      }, 0);
+      return okResult([{ total }] as T[]);
+    }
     // Transactions
+    if (upper.includes('FROM TRANSACTIONS WHERE ID = ?')) {
+      const row = await TransactionsApi.get(Number(params[0]));
+      return okResult([row as T]);
+    }
+    if (upper.includes('FROM TRANSACTIONS WHERE DATE >= ? AND DATE < ?')) {
+      const rows = await TransactionsApi.byDateRange(String(params[0]), String(params[1]));
+      return okResult((upper.includes('BUDGETID IS NOT NULL') ? rows.filter(r => r.budgetId != null) : rows) as T[]);
+    }
     if (upper.includes('FROM TRANSACTIONS') && upper.includes('JOIN')) {
-      const rows = await TransactionsApi.listWithCategory();
+      const rows = upper.includes('LIMIT ?')
+        ? await this.client.get<TransactionWithCategory[]>('/api/transactions', { withCategory: 1, limit: Number(params[0]) })
+        : await TransactionsApi.listWithCategory();
       const filtered = this.applyTransactionFilters(rows, sql, params);
       return okResult(filtered as unknown as T[]);
     }
     if (upper.includes('FROM TRANSACTIONS')) {
-      // Handle summary endpoints specially (SELECT ... GROUP BY).
-      if (upper.includes('GROUP BY')) {
-        return (await this.handleTransactionSummary(upper, sql, params)) as DatabaseQueryResult<T>;
-      }
-      const rows = await TransactionsApi.list();
+      const rows = upper.includes('WHERE BUDGETID = ?')
+        ? await TransactionsApi.byBudget(Number(params[0])) : await TransactionsApi.list();
       const filtered = this.applyTransactionFilters(rows, sql, params);
       return okResult(filtered as unknown as T[]);
     }
@@ -605,25 +603,38 @@ class WebDatabase implements QueryExecutor {
 
     // Categories
     if (upper.includes('FROM CATEGORIES')) {
-      const rows = await CategoriesApi.list();
-      return okResult(normalizeRows(rows as unknown as T[]) as unknown as T[]);
+      const rows = upper.includes('WHERE ID = ?')
+        ? [await CategoriesApi.get(Number(params[0]))]
+        : await CategoriesApi.list();
+      return okResult(normalizeRows(rows.filter(r =>
+        (!upper.includes('ISACTIVE = 1') || r.isActive) && (!upper.includes('ISDEFAULT = 1') || r.isDefault)
+        && (!upper.includes('TYPE = ?') || r.type === params[0]))));
     }
 
     // Accounts
     if (upper.includes('FROM ACCOUNTS')) {
-      const rows = await AccountsApi.list();
-      return okResult(normalizeRows(rows as unknown as T[]) as unknown as T[]);
+      const rows = upper.includes('WHERE ID = ?')
+        ? [await AccountsApi.get(Number(params[0]))]
+        : await AccountsApi.list();
+      return okResult(normalizeRows(rows.filter(r => (!upper.includes('ISACTIVE = 1') || r.isActive)
+        && (!upper.includes('TYPE = ?') || r.type === params[0]))));
     }
 
     // Goals
     if (upper.includes('FROM GOALS')) {
-      const rows = await GoalsApi.list();
-      return okResult(normalizeRows(rows as unknown as T[]) as unknown as T[]);
+      const rows = upper.includes('WHERE ID = ?')
+        ? [await GoalsApi.get(Number(params[0]))]
+        : await GoalsApi.list();
+      return okResult(normalizeRows(rows.filter(r => (!upper.includes('ISACTIVE = 1') || r.isActive)
+        && (!upper.includes('ISCOMPLETED = 0') || !r.isCompleted)
+        && (!upper.includes('ISCOMPLETED = 1') || r.isCompleted))));
     }
 
     // Account monthly balances
     if (upper.includes('FROM ACCOUNT_MONTHLY_BALANCES')) {
-      const rows = await AccountMonthlyBalancesApi.list();
+      const rows = upper.includes('WHERE YEAR = ? AND MONTH = ?')
+        ? await AccountMonthlyBalancesApi.byMonth(Number(params[0]), Number(params[1]))
+        : await AccountMonthlyBalancesApi.list();
       const filtered = this.applyAccountBalanceFilters(rows, sql, params);
       return okResult(normalizeRows(filtered as unknown as T[]) as unknown as T[]);
     }
@@ -633,43 +644,6 @@ class WebDatabase implements QueryExecutor {
       const rows = await BudgetDefaultsApi.list();
       const filtered = this.applyBudgetDefaultFilters(rows, sql, params);
       return okResult(normalizeRows(filtered as unknown as T[]) as unknown as T[]);
-    }
-
-    // Generic COUNT(*) on any table — COUNT_ALL pattern.
-    if (upper.includes('COUNT(*)')) {
-      const rows = await this.fetchAllRowsForCount(upper);
-      return okResult([{ count: rows }] as unknown as T[]);
-    }
-
-    // Reports (totals / weekly / cashflow / yearly summary)
-    if (upper.includes('SUM(AMOUNT)') && upper.includes("TYPE = ?")) {
-      const type = String(params[0]);
-      let total = 0;
-      if (type === 'income') {
-        total = await ReportsApi.cashflow('1970-01-01', '2999-12-31').then(
-          (r) => r.income,
-        );
-      } else {
-        total = await ReportsApi.cashflow('1970-01-01', '2999-12-31').then(
-          (r) => r.expense,
-        );
-      }
-      return okResult([{ total }] as unknown as T[]);
-    }
-
-    if (upper.includes('SUM(AMOUNT)') && upper.includes('ACCOUNTID = ?') && upper.includes('TYPE = ?')) {
-      const accountId = Number(params[0]);
-      const type = String(params[1]) as 'income' | 'expense';
-      const rows = await TransactionsApi.list();
-      const total = rows
-        .filter((r) => r.accountId === accountId && r.type === type)
-        .reduce((sum, r) => sum + Number(r.amount ?? 0), 0);
-      return okResult([{ total }] as unknown as T[]);
-    }
-
-    if (upper.includes('FROM TRANSACTIONS') && upper.includes('COUNT(*)')) {
-      const count = await TransactionsApi.list().then((rows) => rows.length);
-      return okResult([{ count }] as unknown as T[]);
     }
 
     throw new Error(`WebDatabase: unsupported SELECT: ${sql.slice(0, 120)}`);
@@ -737,7 +711,7 @@ class WebDatabase implements QueryExecutor {
     }
     if (upper.includes('ACCOUNTID = ?') && !upper.includes('TYPE')) {
       const aid = Number(params[0]);
-      out = out.filter((r) => r.accountId === aid);
+      out = out.filter((r) => r.accountId === aid || r.toAccountId === aid);
     }
     if (upper.includes('DATE >= ?') && upper.includes('DATE < ?')) {
       const [start, end] = params.map((p) => String(p));
@@ -766,7 +740,7 @@ class WebDatabase implements QueryExecutor {
     const upper = sql.toUpperCase();
     let out = rows;
 
-    if (upper.includes('WHERE ID = ?')) {
+    if (upper.includes('WHERE ID = ?') || upper.includes('WHERE B.ID = ?')) {
       const id = Number(params[0]);
       out = out.filter((r) => r.id === id);
     }

@@ -9,6 +9,7 @@ interface MonthPrepBannerProps {
   isPreparing: boolean;
   onPrepare: () => void;
   onDismiss: () => void;
+  onBalances?: () => void;
 }
 
 /**
@@ -23,12 +24,13 @@ export function MonthPrepBanner({
   isPreparing,
   onPrepare,
   onDismiss,
+  onBalances,
 }: MonthPrepBannerProps) {
   if (!status || status.isComplete) return null;
 
   const missing: string[] = [];
-  if (status.missingBudgets) missing.push('预算');
-  if (status.missingBalances) missing.push('期初余额');
+  if (status.missingBudgets) missing.push('可沿用预算');
+  if (status.missingBalances) missing.push(`${status.totalAccounts - status.accountsWithBalance} 个账户的期初余额待确认`);
 
   if (missing.length === 0) return null;
 
@@ -37,9 +39,9 @@ export function MonthPrepBanner({
       <View style={styles.header}>
         <Text style={styles.icon}>🔔</Text>
         <View style={styles.headerText}>
-          <Text style={styles.title}>{status.monthLabel}还没准备好</Text>
+          <Text style={styles.title}>{status.monthLabel}准备</Text>
           <Text style={styles.subtitle}>
-            还差 {missing.join('和')}，一键就能补齐
+            {missing.join('，')}
           </Text>
         </View>
         <TouchableOpacity
@@ -52,7 +54,7 @@ export function MonthPrepBanner({
         </TouchableOpacity>
       </View>
 
-      <TouchableOpacity
+      {status.missingBudgets && <TouchableOpacity
         style={[styles.action, isPreparing && styles.actionDisabled]}
         onPress={onPrepare}
         disabled={isPreparing}
@@ -61,9 +63,14 @@ export function MonthPrepBanner({
         {isPreparing ? (
           <ActivityIndicator color={theme.colors.white} size="small" />
         ) : (
-          <Text style={styles.actionText}>一键准备</Text>
+          <Text style={styles.actionText}>{status.missingBalances ? '创建预算并生成期初建议' : '创建缺少的预算'}</Text>
         )}
-      </TouchableOpacity>
+      </TouchableOpacity>}
+      {status.missingBalances && onBalances && (
+        <TouchableOpacity disabled={isPreparing} onPress={onBalances}>
+          <Text style={styles.link}>去月度对账确认期初余额 ›</Text>
+        </TouchableOpacity>
+      )}
     </View>
   );
 }
@@ -121,5 +128,10 @@ const styles = StyleSheet.create({
     color: theme.colors.white,
     fontSize: theme.fontSize.md,
     fontWeight: theme.fontWeight.semibold,
+  },
+  link: {
+    color: theme.colors.primaryDark,
+    marginTop: theme.spacing.md,
+    fontSize: theme.fontSize.sm,
   },
 });

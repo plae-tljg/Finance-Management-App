@@ -10,9 +10,10 @@ export class BudgetDefaultRepository implements BaseRepository<BudgetDefault> {
       BudgetDefaultQueries.INSERT,
       [data.categoryId, data.amount, data.period]
     );
+    if (!result.insertId || !result.changes) throw new Error('创建预算默认值失败');
     return {
       ...data,
-      id: result.insertId!,
+      id: result.insertId,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
@@ -42,9 +43,10 @@ export class BudgetDefaultRepository implements BaseRepository<BudgetDefault> {
   }
 
   async update(id: number, data: Partial<BudgetDefault>): Promise<boolean> {
+    if (data.amount === undefined && data.period === undefined) return false;
     const result = await this.db.executeQuery(
       BudgetDefaultQueries.UPDATE,
-      [data.amount, data.period, id]
+      [data.amount ?? null, data.period ?? null, id]
     );
     return (result.changes ?? 0) > 0;
   }
@@ -52,7 +54,7 @@ export class BudgetDefaultRepository implements BaseRepository<BudgetDefault> {
   async upsert(data: Omit<BudgetDefault, 'id' | 'createdAt' | 'updatedAt'>): Promise<BudgetDefault> {
     const existing = await this.findByCategoryId(data.categoryId);
     if (existing) {
-      await this.update(existing.id, data);
+      if (!await this.update(existing.id, data)) throw new Error('预算默认值已被删除，请刷新后重试');
       return { ...existing, ...data };
     } else {
       return await this.create(data);

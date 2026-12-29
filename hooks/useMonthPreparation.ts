@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
 import {
@@ -20,13 +20,8 @@ const dismissalKey = (year: number, month: number) =>
 export function useMonthPreparation(year: number, month: number) {
   const { isReady, databaseService } = useDatabaseSetup();
 
-  const service = useMemo(
-    () =>
-      isReady && databaseService
-        ? useMonthPreparationService(databaseService)
-        : null,
-    [isReady, databaseService],
-  );
+  const preparation = useMonthPreparationService(databaseService);
+  const service = isReady ? preparation : null;
 
   const [status, setStatus] = useState<MonthPreparationStatus | null>(null);
   const [isPreparing, setIsPreparing] = useState(false);

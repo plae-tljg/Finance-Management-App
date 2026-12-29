@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, StyleSheet, Switch, TouchableOpacity, Alert, Platform, Share } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
@@ -10,15 +10,6 @@ import { useWebServer, ConnectionLogEntry } from '@/hooks/useWebServer';
 import theme from '@/theme';
 
 import QRCode from 'react-native-qrcode-svg';
-
-function generatePin(): string {
-  const n = Math.floor(1000 + Math.random() * 9000);
-  return String(n);
-}
-
-function buildLandingUrl(baseUrl: string, pin?: string): string {
-  return pin ? `${baseUrl}/?token=${pin}` : baseUrl;
-}
 
 function formatTime(ts: number): string {
   const d = new Date(ts);
@@ -51,17 +42,7 @@ export default function WebModeScreen() {
     };
   }, [status.running, refresh, fetchConnectionLog]);
 
-  // No PIN — server-side auth disabled by request. The URL still doesn't
-  // carry a token.
-  const landingUrl = useMemo(
-    () => (status.baseUrl ? status.baseUrl : null),
-    [status.baseUrl],
-  );
-
-  const qrPayload = useMemo(
-    () => (status.baseUrl ? status.baseUrl : ''),
-    [status.baseUrl],
-  );
+  const landingUrl = status.baseUrl && status.token ? `${status.baseUrl}/#token=${status.token}` : null;
 
   const handleToggle = async (next: boolean) => {
     if (!isAvailable) {
@@ -101,7 +82,7 @@ export default function WebModeScreen() {
           <View style={styles.rowText}>
             <Text variant="subtitle">局域网 Web 模式</Text>
             <Text variant="caption" style={styles.muted}>
-              启动一个内嵌 HTTP 服务，让同 Wi-Fi 下的浏览器访问并实时编辑此设备上的财务数据。
+              仅在可信 Wi-Fi 下使用。HTTP 未加密，持有本次链接的人可以读写账本。用完请关闭，链接随即失效。
             </Text>
           </View>
           <Switch
@@ -121,7 +102,7 @@ export default function WebModeScreen() {
         )}
       </Card>
 
-      {status.running && status.baseUrl && (
+      {status.running && landingUrl && (
         <>
           <Card style={styles.qrCard}>
             <View style={styles.qrHeader}>
@@ -131,7 +112,7 @@ export default function WebModeScreen() {
               </Text>
             </View>
             <View style={styles.qrContainer}>
-              <QRCode value={qrPayload} size={200} />
+              <QRCode value={landingUrl} size={200} />
             </View>
             <Text style={styles.url} selectable>
               {landingUrl}
@@ -199,19 +180,19 @@ export default function WebModeScreen() {
           <View style={styles.helpItem}>
             <Ionicons name="ellipse" size={6} color={theme.colors.textSecondary} />
             <Text variant="caption" style={styles.helpText}>
-              在浏览器中输入或扫码打开链接，输入 PIN（如果启用）即可访问。
+              扫码或复制完整链接打开。每次启动后请使用新链接。
             </Text>
           </View>
           <View style={styles.helpItem}>
             <Ionicons name="ellipse" size={6} color={theme.colors.textSecondary} />
             <Text variant="caption" style={styles.helpText}>
-              所有改动通过 REST API 写入本机 SQLite 数据库，原生应用会同步刷新。
+              浏览器和手机读写同一账本。切换设备编辑后，请重新打开相应页面查看最新数据。
             </Text>
           </View>
           <View style={styles.helpItem}>
             <Ionicons name="ellipse" size={6} color={theme.colors.textSecondary} />
             <Text variant="caption" style={styles.helpText}>
-              服务仅在本机运行，不消耗流量，关闭开关后立即停止。
+              关闭开关后立即停止。应用进入后台约五分钟后会尝试停止共享。
             </Text>
           </View>
         </View>

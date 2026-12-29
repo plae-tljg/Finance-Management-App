@@ -2,6 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { View, StyleSheet, ScrollView } from 'react-native';
 import { Text } from '@/components/base/Text';
 import { useTransactionService } from '@/services/business/TransactionService';
+import { useBudgetService } from '@/services/business/BudgetService';
+import { cashTotals, sumMoney } from '@/services/business/insights';
+import { expenseAmount } from '@/services/database/schemas/Transaction';
 import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
 import type { BudgetSummary } from '@/services/database/repositories/TransactionRepository';
 
@@ -10,61 +13,50 @@ interface MonthlyReportProps {
 }
 
 export function MonthlyReport({ month }: MonthlyReportProps) {
-  const { databaseService } = useDatabaseSetup();
+  const { databaseService, isReady } = useDatabaseSetup();
   const [budgetSummaries, setBudgetSummaries] = useState<BudgetSummary[]>([]);
   const [totalIncome, setTotalIncome] = useState(0);
   const [totalExpense, setTotalExpense] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
 
-  const transactionService = React.useMemo(
-    () => databaseService ? useTransactionService(databaseService) : null,
-    [databaseService]
-  );
+  const transactionService = useTransactionService(databaseService);
+  const budgetService = useBudgetService(databaseService);
 
   useEffect(() => {
-    if (!transactionService) return;
+    if (!isReady) return;
+    let active = true;
 
     const loadMonthlyData = async () => {
       try {
         setIsLoading(true);
         
-        // 获取当月第一天和最后一天
-        const startDate = new Date(month.getFullYear(), month.getMonth(), 1);
-        const endDate = new Date(month.getFullYear(), month.getMonth() + 1, 0);
-        
-        // 获取预算使用情况
-        const summaries = await transactionService.getTransactionsSummaryByBudget(
-          startDate.toISOString(),
-          endDate.toISOString()
-        );
-        setBudgetSummaries(summaries);
-
-        // 获取当月所有交易
-        const transactions = await transactionService.getTransactionsByDateRange(
-          startDate.toISOString(),
-          endDate.toISOString()
-        );
-
-        // 计算总收入支出
-        const income = transactions
-          .filter(t => t.type === 'income')
-          .reduce((sum, t) => sum + t.amount, 0);
-        
-        const expense = transactions
-          .filter(t => t.type === 'expense')
-          .reduce((sum, t) => sum + t.amount, 0);
-
+        const year = month.getFullYear();
+        const number = month.getMonth() + 1;
+        const [transactions, budgets] = await Promise.all([
+          transactionService.getTransactionsByMonth(year, number),
+          budgetService.getBudgetsByMonthWithCategory(year, number),
+        ]);
+        if (!active) return;
+        setBudgetSummaries(budgets.filter(b => b.categoryType !== 'income').map(b => {
+          const totalSpent = sumMoney(transactions.filter(t => t.budgetId === b.id), expenseAmount);
+          return {
+            budgetId: b.id, budgetName: b.name, totalSpent, budgetAmount: b.amount,
+            isExceeded: Number(totalSpent > b.amount),
+          };
+        }));
+        const { income, expense } = cashTotals(transactions);
         setTotalIncome(income);
         setTotalExpense(expense);
       } catch (error) {
         console.error('加载月度报告失败:', error);
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     };
 
     loadMonthlyData();
-  }, [transactionService, month]);
+    return () => { active = false; };
+  }, [transactionService, budgetService, month, isReady]);
 
   if (isLoading) {
     return (
@@ -114,7 +106,7 @@ export function MonthlyReport({ month }: MonthlyReportProps) {
                 style={[
                   styles.progressFill,
                   { 
-                    width: `${Math.min((summary.totalSpent / summary.budgetAmount) * 100, 100)}%`,
+                    width: `${summary.budgetAmount > 0 ? Math.min((summary.totalSpent / summary.budgetAmount) * 100, 100) : summary.totalSpent ? 100 : 0}%`,
                     backgroundColor: summary.isExceeded ? '#FF3B30' : '#34C759'
                   }
                 ]} 
@@ -239,4 +231,4 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#666',
   },
-}); 
+});

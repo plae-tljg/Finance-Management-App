@@ -3,8 +3,7 @@
  * monthly manual ritual:
  *   - budgets are created from the saved per-category defaults, falling back
  *     to last month's amount when a category has no default;
- *   - each account's opening balance is seeded from last month's closing
- *     balance.
+ *   - tracked accounts may receive a suggestion based on a confirmed close.
  *
  * It has to be idempotent — running it twice must not duplicate anything.
  */
@@ -23,7 +22,7 @@ const mockAccountRepo = {
 
 const mockBalanceRepo = {
   findByYearMonth: jest.fn(),
-  upsert: jest.fn(),
+  insertIfMissing: jest.fn(),
 };
 
 jest.mock('@/services/database/repositories/BudgetRepository', () => ({
@@ -42,12 +41,12 @@ jest.mock(
   }),
 );
 
-import { useMonthPreparationService } from '@/services/business/MonthPreparationService';
+import { useMonthPreparationService as getMonthPreparationService } from '@/services/business/MonthPreparationService';
 
 const fakeDb = { executeQuery: jest.fn() } as any;
 
 function service() {
-  return useMonthPreparationService(fakeDb);
+  return getMonthPreparationService(fakeDb);
 }
 
 beforeEach(() => {
@@ -56,7 +55,7 @@ beforeEach(() => {
   mockBudgetDefaultRepo.findAll.mockResolvedValue([]);
   mockAccountRepo.findActive.mockResolvedValue([]);
   mockBalanceRepo.findByYearMonth.mockResolvedValue([]);
-  mockBalanceRepo.upsert.mockResolvedValue(undefined);
+  mockBalanceRepo.insertIfMissing.mockResolvedValue(true);
   mockBudgetRepo.create.mockResolvedValue({});
 });
 
@@ -112,9 +111,9 @@ describe('MonthPreparationService.carryOverBudgets', () => {
 });
 
 describe('MonthPreparationService.carryOverBalances', () => {
-  it('seeds opening balance from the previous month closing balance', async () => {
+  it('suggests a legacy closing amount without confirming either balance', async () => {
     mockAccountRepo.findActive.mockResolvedValue([
-      { id: 1, name: '现金', balance: 500 },
+      { id: 1, type: 'bank', balance: 500 },
     ]);
     mockBalanceRepo.findByYearMonth.mockImplementation(
       async (year: number, month: number) =>
@@ -123,62 +122,66 @@ describe('MonthPreparationService.carryOverBalances', () => {
           : [],
     );
 
-    // December 2026 is not the month in progress, so nothing is known about
-    // the closing balance yet and it starts equal to the opening balance.
     const created = await service().carryOverBalances(2026, 12);
 
     expect(created).toBe(1);
-    expect(mockBalanceRepo.upsert).toHaveBeenCalledWith(1, 2026, 12, 250, 250);
+    expect(mockBalanceRepo.insertIfMissing).toHaveBeenCalledWith(1, 2026, 12, 250, 0, false, false);
   });
 
-  it('uses the running account balance as the closing balance for the month in progress', async () => {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = now.getMonth() + 1;
-    const prevMonth = month === 1 ? 12 : month - 1;
-    const prevYear = month === 1 ? year - 1 : year;
-
+  it('uses a confirmed zero across New Year and skips untracked or unconfirmed rows', async () => {
     mockAccountRepo.findActive.mockResolvedValue([
-      { id: 1, name: '现金', balance: 500 },
+      { id: 1, type: 'cash', trackingEnabled: true, balance: 500 },
+      { id: 2, type: 'bank', trackingEnabled: false },
+      { id: 3, type: 'bank' },
+      { id: 4, type: 'cash' },
+      { id: 5, type: 'bank', isActive: false },
     ]);
     mockBalanceRepo.findByYearMonth.mockImplementation(
       async (y: number, m: number) =>
-        y === prevYear && m === prevMonth
-          ? [{ accountId: 1, year: prevYear, month: prevMonth, openingBalance: 100, closingBalance: 250 }]
+        y === 2026 && m === 12
+          ? [
+              { accountId: 1, closingBalance: 0, closingConfirmed: true },
+              { accountId: 2, closingBalance: 5 },
+              { accountId: 3, closingBalance: 99, closingConfirmed: false },
+              { accountId: 4, closingBalance: 7 },
+              { accountId: 5, closingBalance: 8 },
+            ]
           : [],
     );
 
-    await service().carryOverBalances(year, month);
+    const result = await service().prepareMonth(2027, 1);
 
-    expect(mockBalanceRepo.upsert).toHaveBeenCalledWith(1, year, month, 250, 500);
+    expect(result).toMatchObject({ balancesCreated: 1, accountsSkipped: 1 });
+    expect(mockBalanceRepo.insertIfMissing).toHaveBeenCalledTimes(1);
+    expect(mockBalanceRepo.insertIfMissing).toHaveBeenCalledWith(1, 2027, 1, 0, 0, false, false);
   });
 
-  it('falls back to the account balance when there is no previous month', async () => {
+  it('never infers an opening from the old account balance', async () => {
     mockAccountRepo.findActive.mockResolvedValue([
-      { id: 1, name: '现金', balance: 500 },
+      { id: 1, type: 'bank', balance: 500 },
     ]);
 
     const created = await service().carryOverBalances(2030, 1);
 
-    expect(created).toBe(1);
-    expect(mockBalanceRepo.upsert).toHaveBeenCalledWith(1, 2030, 1, 500, 500);
+    expect(created).toBe(0);
+    expect(mockBalanceRepo.insertIfMissing).not.toHaveBeenCalled();
   });
 
   it('skips accounts that already have a row for this month', async () => {
     mockAccountRepo.findActive.mockResolvedValue([
-      { id: 1, name: '现金', balance: 500 },
+      { id: 1, type: 'bank', balance: 500 },
     ]);
     mockBalanceRepo.findByYearMonth.mockImplementation(
       async (year: number, month: number) =>
         year === 2026 && month === 12
           ? [{ accountId: 1, year: 2026, month: 12, openingBalance: 5, closingBalance: 5 }]
-          : [],
+          : [{ accountId: 1, closingBalance: 90 }],
     );
 
     const created = await service().carryOverBalances(2026, 12);
 
     expect(created).toBe(0);
-    expect(mockBalanceRepo.upsert).not.toHaveBeenCalled();
+    expect(mockBalanceRepo.insertIfMissing).not.toHaveBeenCalled();
   });
 });
 
@@ -188,7 +191,7 @@ describe('MonthPreparationService.getStatus', () => {
       { categoryId: 1, amount: 800, categoryName: '餐饮' },
     ]);
     mockAccountRepo.findActive.mockResolvedValue([
-      { id: 1, name: '现金', balance: 500 },
+      { id: 1, type: 'bank', balance: 0 },
     ]);
 
     const status = await service().getStatus(2026, 12);
@@ -200,19 +203,20 @@ describe('MonthPreparationService.getStatus', () => {
     expect(status.isComplete).toBe(false);
   });
 
-  it('reports a fully prepared month as complete', async () => {    mockBudgetDefaultRepo.findAll.mockResolvedValue([
+  it('counts a confirmed zero opening even when the closing balance is unknown', async () => {
+    mockBudgetDefaultRepo.findAll.mockResolvedValue([
       { categoryId: 1, amount: 800, categoryName: '餐饮' },
     ]);
     mockBudgetRepo.findByMonth.mockImplementation(async (month: string) =>
       month === '2026-12' ? [{ categoryId: 1, amount: 800 }] : [],
     );
     mockAccountRepo.findActive.mockResolvedValue([
-      { id: 1, name: '现金', balance: 500 },
+      { id: 1, type: 'cash', trackingEnabled: true },
     ]);
     mockBalanceRepo.findByYearMonth.mockImplementation(
       async (year: number, month: number) =>
         year === 2026 && month === 12
-          ? [{ accountId: 1, year: 2026, month: 12, openingBalance: 5, closingBalance: 5 }]
+          ? [{ accountId: 1, openingBalance: 0, openingConfirmed: true, closingConfirmed: false }]
           : [],
     );
 
@@ -223,18 +227,22 @@ describe('MonthPreparationService.getStatus', () => {
     expect(status.missingBalances).toBe(false);
   });
 
-  it('does not ask for balances on a fresh install where every balance is zero', async () => {
+  it('only asks for confirmation on tracked accounts and ignores suggested amounts', async () => {
     mockAccountRepo.findActive.mockResolvedValue([
-      { id: 1, name: '现金', balance: 0 },
-      { id: 2, name: '银行账户', balance: 0 },
+      { id: 1, type: 'cash', balance: 0 },
+      { id: 2, type: 'bank', balance: 0 },
+    ]);
+    mockBalanceRepo.findByYearMonth.mockResolvedValue([
+      { accountId: 1, openingBalance: 9 },
+      { accountId: 2, openingBalance: 100, openingConfirmed: false },
     ]);
 
     const status = await service().getStatus(2026, 12);
 
-    // Nothing to carry forward and nothing recorded, so nagging would be
-    // noise on a brand new install.
-    expect(status.missingBalances).toBe(false);
+    expect(status.totalAccounts).toBe(1);
+    expect(status.accountsWithBalance).toBe(0);
+    expect(status.missingBalances).toBe(true);
     expect(status.missingBudgets).toBe(false);
-    expect(status.isComplete).toBe(true);
+    expect(status.isComplete).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
-import React, { memo, useCallback } from 'react';
-import { View, StyleSheet, TextInput, TouchableOpacity, Text } from 'react-native';
+import React, { memo } from 'react';
+import { View, ScrollView, StyleSheet, Switch, TextInput, TouchableOpacity, Text } from 'react-native';
 import { useAccountForm } from '@/hooks/useAccountForm';
 import type { Account } from '@/services/database/schemas/Account';
 import theme from '@/theme';
@@ -27,18 +27,13 @@ export const AccountForm = memo(function AccountForm({ account, onSuccess, onCan
     setName,
     setType,
     setIcon,
+    trackingEnabled,
+    setTrackingEnabled,
     submit,
   } = useAccountForm({ account, onSuccess });
 
-  const handleSubmit = useCallback(async () => {
-    const success = await submit();
-    if (success) {
-      onSuccess();
-    }
-  }, [submit, onSuccess]);
-
   return (
-    <View style={styles.container}>
+    <ScrollView style={styles.container} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Text style={styles.title}>{account ? '编辑账户' : '新增账户'}</Text>
 
       <Text style={styles.inputLabel}>账户名称</Text>
@@ -74,17 +69,28 @@ export const AccountForm = memo(function AccountForm({ account, onSuccess, onCan
         ))}
       </View>
 
+      <View style={styles.tracking}>
+        <Text style={styles.trackingLabel}>参与月度对账</Text>
+        <Switch
+          accessibilityLabel="参与月度对账"
+          value={trackingEnabled}
+          onValueChange={setTrackingEnabled}
+          disabled={isLoading}
+        />
+      </View>
+      <Text style={styles.hint}>开启后需每月确认期初、期末余额。关闭后仍可记账，历史余额会保留。</Text>
+
       <View style={styles.buttonContainer}>
         <TouchableOpacity
           style={[styles.button, styles.cancelButton]}
           onPress={onCancel}
         >
-          <Text style={styles.buttonText}>取消</Text>
+          <Text style={[styles.buttonText, styles.cancelText]}>取消</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           style={[styles.button, styles.saveButton]}
-          onPress={handleSubmit}
+          onPress={submit}
           disabled={isLoading}
         >
           <Text style={styles.buttonText}>
@@ -92,7 +98,7 @@ export const AccountForm = memo(function AccountForm({ account, onSuccess, onCan
           </Text>
         </TouchableOpacity>
       </View>
-    </View>
+    </ScrollView>
   );
 });
 
@@ -100,9 +106,27 @@ const styles = StyleSheet.create({
   container: {
     backgroundColor: theme.colors.surface,
     borderRadius: theme.borderRadius.lg,
-    padding: theme.spacing.xl,
-    width: '80%',
+    width: '90%',
     maxWidth: 400,
+    maxHeight: '90%',
+    flexGrow: 0,
+  },
+  content: {
+    padding: theme.spacing.lg,
+  },
+  tracking: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: theme.spacing.xs,
+  },
+  trackingLabel: {
+    fontSize: theme.fontSize.md,
+    color: theme.colors.text,
+  },
+  hint: {
+    color: theme.colors.textSecondary,
+    fontSize: theme.fontSize.sm,
   },
   title: {
     fontSize: theme.fontSize.xl,
@@ -164,7 +188,12 @@ const styles = StyleSheet.create({
     marginHorizontal: theme.spacing.xs,
   },
   cancelButton: {
-    backgroundColor: theme.colors.backgroundLight,
+    backgroundColor: theme.colors.surfaceDark,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  cancelText: {
+    color: theme.colors.text,
   },
   saveButton: {
     backgroundColor: theme.colors.primary,

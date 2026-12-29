@@ -1,46 +1,19 @@
-import React, { useEffect, useState } from 'react';
-import { View, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
+import React from 'react';
+import { View, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { router } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { Text } from '@/components/base/Text';
-import { Card } from '@/components/base/Card';
 import { PageTemplate } from '@/components/base/PageTemplate';
 import { FinanceOverview } from '@/components/finance/summary/FinanceOverview';
 import { RecentTransactions } from '@/components/finance/transactions/RecentTransactions';
 import { MonthPrepPrompt } from '@/components/finance/common/MonthPrepPrompt';
 import { useFinance } from '@/contexts/FinanceContext';
-import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
 import theme from '@/theme';
 
 export default function DashboardScreen() {
-  const { isReady, error } = useDatabaseSetup();
-  const { loadInitialData } = useFinance();
-  const [isLoading, setIsLoading] = useState(true);
+  // FinanceProvider loads the ledger once. Keep the dashboard mounted on refresh.
+  const { isReady, error } = useFinance();
   const now = new Date();
-
-  useEffect(() => {
-    let isMounted = true;
-
-    const initializeData = async () => {
-      if (isReady && isMounted) {
-        try {
-          await loadInitialData();
-          if (isMounted) {
-            setIsLoading(false);
-          }
-        } catch (err) {
-          console.error('加载初始数据失败:', err);
-          if (isMounted) {
-            setIsLoading(false);
-          }
-        }
-      }
-    };
-
-    initializeData();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [isReady, loadInitialData]);
 
   if (error) {
     return (
@@ -52,7 +25,7 @@ export default function DashboardScreen() {
     );
   }
 
-  if (isLoading) {
+  if (!isReady) {
     return (
       <PageTemplate title="加载中..." showBack={false}>
         <View style={styles.loadingContainer}>
@@ -64,10 +37,14 @@ export default function DashboardScreen() {
   }
 
   return (
-    <PageTemplate title="财务概览" showBack={false}>
+    <PageTemplate title="财务概览" showBack={false} rightAccessory={
+      <TouchableOpacity accessibilityLabel="待处理事项" onPress={() => router.push('/inbox' as any)} hitSlop={10}>
+        <Ionicons name="file-tray-outline" size={25} color={theme.colors.primary} />
+      </TouchableOpacity>
+    }>
       <MonthPrepPrompt year={now.getFullYear()} month={now.getMonth() + 1} />
       <FinanceOverview isReady={isReady} />
-      {isReady && <RecentTransactions isReady={isReady} />}
+      <RecentTransactions isReady={isReady} />
     </PageTemplate>
   );
 }

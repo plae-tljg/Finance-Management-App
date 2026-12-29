@@ -2,6 +2,8 @@ import { BudgetRepository } from '../database/repositories/BudgetRepository';
 import { BudgetDefaultRepository } from '../database/repositories/BudgetDefaultRepository';
 import { AccountRepository } from '../database/repositories/AccountRepository';
 import { AccountMonthlyBalanceRepository } from '../database/repositories/AccountMonthlyBalanceRepository';
+import { isTrackedAccount } from '../database/schemas/Account';
+import { confirmedClosing, confirmedOpening } from './reconciliation';
 import { DatabaseServiceType } from '../database/DatabaseService';
 import { createServiceCache } from './serviceCache';
 
@@ -18,9 +20,9 @@ export interface MonthPreparationStatus {
    * "you have no budgets at all" apart from "one category is missing".
    */
   expectedBudgetCount: number;
-  /** Active accounts. */
+  /** Active accounts opted into monthly tracking. */
   totalAccounts: number;
-  /** Accounts that already have a monthly balance row for this month. */
+  /** Tracked accounts with a confirmed opening, including zero. */
   accountsWithBalance: number;
   missingBudgets: boolean;
   missingBalances: boolean;
@@ -31,7 +33,7 @@ export interface MonthPreparationStatus {
 export interface PrepareMonthResult {
   budgetsCreated: number;
   balancesCreated: number;
-  /** Active accounts that were left alone (already had a row). */
+  /** Tracked accounts left alone. */
   accountsSkipped: number;
   /** Human readable summary for the confirmation dialog. */
   summary: string;
@@ -59,14 +61,13 @@ function createMonthPreparationService(databaseService: DatabaseServiceType) {
     const prev = previousMonth(year, month);
     const prevKey = monthKey(prev.year, prev.month);
 
-    const [budgets, defaults, previousBudgets, accounts, balances, previousBalances] =
+    const [budgets, defaults, previousBudgets, accounts, balances] =
       await Promise.all([
         budgetRepository.findByMonth(current),
         budgetDefaultRepository.findAll(),
         budgetRepository.findByMonth(prevKey),
         accountRepository.findActive(),
         balanceRepository.findByYearMonth(year, month),
-        balanceRepository.findByYearMonth(prev.year, prev.month),
       ]);
 
     // Categories that "should" have a budget this month: the ones with a
@@ -76,25 +77,14 @@ function createMonthPreparationService(databaseService: DatabaseServiceType) {
       ...previousBudgets.map((b) => b.categoryId),
     ]);
 
-    const accountsWithRow = new Set(balances.map((b) => b.accountId));
-    const accountsWithBalance = accounts.filter((a) => accountsWithRow.has(a.id)).length;
-
-    // Only accounts that actually have something to carry forward count as
-    // "missing" a balance. On a brand new install every balance is zero, so
-    // nagging about them would be noise.
-    const previousClosingByAccount = new Map(
-      previousBalances.map((b) => [b.accountId, b.closingBalance]),
+    const tracked = accounts.filter(isTrackedAccount);
+    const confirmed = new Set(
+      balances.filter(row => confirmedOpening(row) != null).map(row => row.accountId),
     );
-    const accountsNeedingBalance = accounts.filter((account) => {
-      if (accountsWithRow.has(account.id)) return false;
-      const previous = previousClosingByAccount.get(account.id);
-      if (previous !== undefined && previous !== 0) return true;
-      return account.balance !== 0;
-    });
-
-    const missingBudgets =
-      expectedCategoryIds.size > 0 && budgets.length < expectedCategoryIds.size;
-    const missingBalances = accountsNeedingBalance.length > 0;
+    const accountsWithBalance = tracked.filter(account => confirmed.has(account.id)).length;
+    const existing = new Set(budgets.map(b => b.categoryId));
+    const missingBudgets = [...expectedCategoryIds].some(id => !existing.has(id));
+    const missingBalances = accountsWithBalance < tracked.length;
 
     return {
       year,
@@ -102,7 +92,7 @@ function createMonthPreparationService(databaseService: DatabaseServiceType) {
       monthLabel: `${year}年${month}月`,
       budgetCount: budgets.length,
       expectedBudgetCount: expectedCategoryIds.size,
-      totalAccounts: accounts.length,
+      totalAccounts: tracked.length,
       accountsWithBalance,
       missingBudgets,
       missingBalances,
@@ -187,14 +177,13 @@ function createMonthPreparationService(databaseService: DatabaseServiceType) {
   };
 
   /**
-   * Seeds each account's opening balance from last month's closing balance.
-   * Accounts that already have a row for this month are left alone.
-   * Returns the number of accounts seeded.
+   * Suggest a prior confirmed close without confirming either side of this month.
+   * Existing records, including partially filled ones, belong to the user.
    */
-  const carryOverBalances = async (
+  const suggestOpenings = async (
     year: number,
     month: number,
-  ): Promise<number> => {
+  ) => {
     const prev = previousMonth(year, month);
 
     const [accounts, currentBalances, previousBalances] = await Promise.all([
@@ -204,29 +193,26 @@ function createMonthPreparationService(databaseService: DatabaseServiceType) {
     ]);
 
     const previousClosingByAccount = new Map(
-      previousBalances.map((b) => [b.accountId, b.closingBalance]),
+      previousBalances.map((b) => [b.accountId, confirmedClosing(b)]),
     );
     const accountsWithRow = new Set(currentBalances.map((b) => b.accountId));
 
-    const now = new Date();
-    const isCurrentMonth = now.getFullYear() === year && now.getMonth() + 1 === month;
-
+    const tracked = accounts.filter(isTrackedAccount);
     let balancesCreated = 0;
-    for (const account of accounts) {
+    for (const account of tracked) {
       if (accountsWithRow.has(account.id)) continue;
-
-      const opening = previousClosingByAccount.get(account.id) ?? account.balance;
-      // For the month in progress the running account balance already
-      // reflects everything recorded so far, so it is the better closing
-      // figure. For any other month, nothing is known yet.
-      const closing = isCurrentMonth ? account.balance : opening;
-
-      await balanceRepository.upsert(account.id, year, month, opening, closing);
-      balancesCreated += 1;
+      const opening = previousClosingByAccount.get(account.id);
+      if (opening == null) continue;
+      if (await balanceRepository.insertIfMissing(account.id, year, month, opening, 0, false, false)) {
+        balancesCreated += 1;
+      }
     }
 
-    return balancesCreated;
+    return { balancesCreated, accountsSkipped: tracked.length - balancesCreated };
   };
+
+  const carryOverBalances = async (year: number, month: number) =>
+    (await suggestOpenings(year, month)).balancesCreated;
 
   /**
    * One-tap month setup: budgets + opening balances in a single action.
@@ -236,17 +222,17 @@ function createMonthPreparationService(databaseService: DatabaseServiceType) {
     month: number,
   ): Promise<PrepareMonthResult> => {
     const budgetsCreated = await carryOverBudgets(year, month);
-    const balancesCreated = await carryOverBalances(year, month);
+    const { balancesCreated, accountsSkipped } = await suggestOpenings(year, month);
 
     const parts: string[] = [];
     if (budgetsCreated > 0) parts.push(`创建 ${budgetsCreated} 个预算`);
-    if (balancesCreated > 0) parts.push(`设置 ${balancesCreated} 个账户的期初余额`);
-    if (parts.length === 0) parts.push('这个月已经准备好了，无需改动');
+    if (balancesCreated > 0) parts.push(`已为 ${balancesCreated} 个账户生成期初余额建议，请在月度对账中确认`);
+    if (parts.length === 0) parts.push('没有可新增的预算或期初余额建议');
 
     return {
       budgetsCreated,
       balancesCreated,
-      accountsSkipped: 0,
+      accountsSkipped,
       summary: parts.join('，'),
     };
   };

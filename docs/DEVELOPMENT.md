@@ -4,7 +4,7 @@
 
 ### 必要条件
 
-- Node.js >= 18
+- 推荐 Node.js 22.13+ 或 24，以运行 `node:sqlite` 迁移和恢复测试
 - npm 或 yarn
 - Python >= 3.10 (用于 XLSX 导入脚本)
 - Android Studio (用于 Android 构建)
@@ -234,8 +234,8 @@ export const MyQueries = {
 ### 工作原理
 
 - **原生侧**: Kotlin 的 `FinanceHttpServer`（`android/.../webserver/`）从 APK 内嵌的 `assets/web/` 提供 Expo Web 打包产物，并暴露 `/api/*` REST 端点代理到同一 SQLite 文件
-- **Web 侧**: `WebDatabase`（`services/database/web/WebDatabase.ts`）拦截 SQL 调用，转成对原生 HTTP 服务的 REST 请求；`useDatabaseSetup.web.ts` 启动时从 URL 的 `?token=` 拿到 PIN 并设为 Bearer 头
-- **共享**: 两者共享同一份 `FinanceManager.db`，浏览器写的原生立刻看见，原生写的浏览器刷新就能看见
+- **Web 侧**: `WebDatabase` 将 SQL 映射为 REST 请求；`useDatabaseSetup.web.ts` 从 `#token=` 读取会话令牌，移除地址栏片段，使用 Bearer 头。
+- **共享**: 两者共享 `FinanceManager.db`，跨设备编辑后请刷新。Expo 负责 v6 迁移。新写入路径需同时测试原生和 REST；多行原子操作必须在 SQLite 所在端执行。
 
 ### 关键约束
 
@@ -248,7 +248,7 @@ export const MyQueries = {
 
 1. 启动应用：`npm run android`
 2. 设置 → Web 模式 → 打开开关
-3. 手机显示 URL（含 PIN）和二维码
+3. 手机显示本次有效的网址和二维码。仅使用可信网络，HTTP 未加密。
 4. PC 浏览器扫码或输入 URL 访问
 
 详细故障排查、logcat 过滤器、env vars 详见 [`docs/DEBUG.md`](DEBUG.md)。
@@ -343,6 +343,14 @@ export default function NewModelScreen() {
 
 ### 运行测试
 
+使用合成数据，确认 SQLite 套件没有被跳过。不要在个人账本上运行重置、升级或恢复实验。网络模型使用模拟响应，个人密钥仅通过应用内设置配置。
+
+```bash
+npx tsc --noEmit
+npx tsc --noEmit --moduleSuffixes '.web,,.native'
+npx jest --runInBand
+```
+
 ```bash
 npm test
 ```
@@ -384,18 +392,16 @@ sqlite3 FinanceManager.db < test_data.sql
 
 ### 批量操作
 
-对于大量数据插入，使用事务：
+原生端在事务内使用传入的 `tx`，外层服务的请求会排队等待提交。Web 端请实现对应的服务端操作：
 
 ```typescript
-await databaseService.execute('BEGIN TRANSACTION');
-try {
+await databaseService.transaction(async tx => {
+  const repository = new TransactionRepository(tx);
   for (const item of items) {
-    await repository.insert(item);
+    validateEntry(item);
+    await repository.create(item);
   }
-  await databaseService.execute('COMMIT');
-} catch (e) {
-  await databaseService.execute('ROLLBACK');
-}
+});
 ```
 
 ### 索引

@@ -1,38 +1,27 @@
-import React, { memo, useCallback } from 'react';
+import React, { memo } from 'react';
 import { View, StyleSheet, TouchableOpacity } from 'react-native';
 import { Text } from '@/components/base/Text';
 import theme from '@/theme';
+import type { Transaction } from '@/services/database/schemas/Transaction';
 
 interface TypeSelectorProps {
-  value: 'income' | 'expense';
-  onChange: (type: 'income' | 'expense') => void;
+  value: Transaction['type'];
+  onChange: (type: Transaction['type']) => void;
 }
 
-export const TypeSelector = memo(function TypeSelector({ value, onChange }: TypeSelectorProps) {
-  const handlePress = useCallback((type: 'income' | 'expense') => {
-    onChange(type);
-  }, [onChange]);
+const labels = { expense: '支出', income: '收入', transfer: '转账' };
 
+export const TypeSelector = memo(function TypeSelector({ value, onChange }: TypeSelectorProps) {
   return (
     <View style={styles.container}>
       <Text style={styles.label}>类型</Text>
       <View style={styles.selector}>
-        <TouchableOpacity
-          style={[styles.button, value === 'expense' && styles.activeButton]}
-          onPress={() => handlePress('expense')}
-        >
-          <Text style={[styles.buttonText, value === 'expense' && styles.activeButtonText]}>
-            支出
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.button, value === 'income' && styles.activeButton]}
-          onPress={() => handlePress('income')}
-        >
-          <Text style={[styles.buttonText, value === 'income' && styles.activeButtonText]}>
-            收入
-          </Text>
-        </TouchableOpacity>
+        {(['expense', 'income', 'transfer'] as const).map(type => (
+          <TouchableOpacity key={type} accessibilityRole="button" accessibilityState={{ selected: value === type }}
+            style={[styles.button, value === type && styles.activeButton]} onPress={() => onChange(type)}>
+            <Text style={[styles.buttonText, value === type && styles.activeButtonText]}>{labels[type]}</Text>
+          </TouchableOpacity>
+        ))}
       </View>
     </View>
   );

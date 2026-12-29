@@ -12,7 +12,6 @@ interface BudgetListProps {
   onRefresh: () => void;
   onDelete: (id: number) => void;
   onEdit: (id: number) => void;
-  title?: string;
   /** Replaces the default "暂无预算记录" placeholder. */
   emptyComponent?: React.ReactElement | null;
 }
@@ -24,14 +23,8 @@ export function BudgetList({
   onRefresh,
   onDelete,
   onEdit,
-  title,
   emptyComponent,
 }: BudgetListProps) {
-  const handleDelete = React.useCallback(async (id: number) => {
-    await onDelete(id);
-    onRefresh();
-  }, [onDelete, onRefresh]);
-
   if (isLoading) {
     return (
       <View style={styles.emptyContainer}>
@@ -47,7 +40,7 @@ export function BudgetList({
         renderItem={({ item }) => (
           <BudgetItem
             budget={item}
-            onDelete={() => handleDelete(item.id)}
+            onDelete={() => onDelete(item.id)}
             onEdit={() => onEdit(item.id)}
           />
         )}
@@ -76,29 +69,11 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  header: {
-    padding: theme.spacing.lg,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.border,
-  },
-  title: {
-    fontSize: theme.fontSize.lg,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.text,
-  },
-  list: {
-    flexGrow: 1,
-    padding: theme.spacing.lg,
-  },
   emptyContainer: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     padding: theme.spacing.xl,
-  },
-  emptyText: {
-    fontSize: theme.fontSize.md,
-    color: theme.colors.textSecondary,
   },
   loadingText: {
     color: theme.colors.textSecondary,

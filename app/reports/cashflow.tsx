@@ -1,99 +1,45 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { View, StyleSheet, ScrollView } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import { View, StyleSheet } from 'react-native';
 import { LineChart } from 'react-native-chart-kit';
-import { Dimensions } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
 import { Card } from '@/components/base/Card';
 import { Text } from '@/components/base/Text';
 import { PageTemplate } from '@/components/base/PageTemplate';
-import { useFinance } from '@/contexts/FinanceContext';
+import { ReportStatus } from '@/components/finance/reports/ReportUI';
+import { useReportData } from '@/components/finance/reports/useReportData';
+import { cashTotals, reportPeriod, shiftMonth } from '@/services/business/insights';
 import { useTransactionService } from '@/services/business/TransactionService';
 import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
+import { parseTransactionDate } from '@/utils/transactionDate';
 import theme from '@/theme';
 
 export default function CashFlowPage() {
-  const { isReady } = useFinance();
-  const { databaseService } = useDatabaseSetup();
-  const transactionService = useTransactionService(databaseService);
-
-  const [monthlyData, setMonthlyData] = useState<{
-    labels: string[];
-    income: number[];
-    expense: number[];
-  }>({
-    labels: [],
-    income: [],
-    expense: [],
-  });
-
-  const [currentMonthSummary, setCurrentMonthSummary] = useState({
-    income: 0,
-    expense: 0,
-    balance: 0,
-  });
-
-  const loadData = useCallback(async () => {
-    if (!transactionService || !isReady) return;
-
-    try {
-      const today = new Date();
-      const months = [];
-      const incomeData = [];
-      const expenseData = [];
-
-      for (let i = 5; i >= 0; i--) {
-        const date = new Date(today.getFullYear(), today.getMonth() - i, 1);
-        const year = date.getFullYear();
-        const month = date.getMonth() + 1;
-        const monthStr = `${year}-${month.toString().padStart(2, '0')}`;
-        const nextMonthStr = `${year}-${(month + 1).toString().padStart(2, '0')}`;
-
-        const startDate = `${monthStr}-01`;
-        const endDate = i === 0
-          ? today.toISOString()
-          : `${year}-${(month + 1).toString().padStart(2, '0')}-01`;
-
-        months.push(`${month}月`);
-
-        const transactions = await transactionService.getTransactionsByDateRangeWithCategory(
-          startDate,
-          endDate
-        );
-
-        const income = transactions
-          .filter(t => t.type === 'income')
-          .reduce((sum, t) => sum + t.amount, 0);
-
-        const expense = transactions
-          .filter(t => t.type === 'expense')
-          .reduce((sum, t) => sum + t.amount, 0);
-
-        incomeData.push(income);
-        expenseData.push(expense);
-      }
-
-      setMonthlyData({
-        labels: months,
-        income: incomeData,
-        expense: expenseData,
-      });
-
-      const currentMonthTransactions = monthlyData;
-      setCurrentMonthSummary({
-        income: currentMonthTransactions.income[currentMonthTransactions.income.length - 1] || 0,
-        expense: currentMonthTransactions.expense[currentMonthTransactions.expense.length - 1] || 0,
-        balance: (currentMonthTransactions.income[currentMonthTransactions.income.length - 1] || 0) -
-                 (currentMonthTransactions.expense[currentMonthTransactions.expense.length - 1] || 0),
-      });
-    } catch (error) {
-      console.error('加载现金流数据失败:', error);
-    }
-  }, [transactionService, isReady]);
-
-  useEffect(() => {
-    if (isReady) {
-      loadData();
-    }
-  }, [isReady, loadData]);
+  const { year, month } = reportPeriod(useLocalSearchParams());
+  const setup = useDatabaseSetup();
+  const transactionService = useTransactionService(setup.databaseService);
+  const [chartWidth, setChartWidth] = useState(0);
+  const load = useCallback(async () => {
+    const today = new Date();
+    const periods = Array.from({ length: 6 }, (_, i) => shiftMonth({ year, month }, i - 5));
+    const totals = await Promise.all(periods.map(async p => {
+      const rows = await transactionService.getTransactionsByMonth(p.year, p.month);
+      return cashTotals(rows.filter(t => parseTransactionDate(t.date) <= today));
+    }));
+    return {
+      labels: periods.map(p => `${p.month}月`),
+      income: totals.map(t => t.income),
+      expense: totals.map(t => t.expense),
+      current: totals[totals.length - 1],
+    };
+  }, [transactionService, year, month]);
+  const { data: monthlyData, failed, reload } = useReportData(setup, load);
+  if (!monthlyData || failed) return (
+    <PageTemplate title="现金流">
+      <ReportStatus failed={failed} reload={reload} />
+    </PageTemplate>
+  );
+  const currentMonthSummary = monthlyData.current;
+  const first = shiftMonth({ year, month }, -5);
 
   const chartData = {
     labels: monthlyData.labels,
@@ -115,7 +61,8 @@ export default function CashFlowPage() {
   return (
     <PageTemplate title="现金流">
       <Card style={styles.summaryCard}>
-        <Text style={styles.sectionTitle}>本月概况</Text>
+        <Text style={styles.sectionTitle}>{year}年{month}月概况</Text>
+        <Text style={styles.summaryLabel}>仅统计截至当前时间的流水，转账仅计手续费。</Text>
         <View style={styles.summaryRow}>
           <View style={styles.summaryItem}>
             <Text style={styles.summaryLabel}>收入</Text>
@@ -141,10 +88,11 @@ export default function CashFlowPage() {
       </Card>
 
       <Card style={styles.chartCard}>
-        <Text style={styles.sectionTitle}>收支趋势 (近6月)</Text>
-        <LineChart
+        <Text style={styles.sectionTitle}>收支趋势 · {first.year}.{first.month} 至 {year}.{month}</Text>
+        <View onLayout={event => setChartWidth(event.nativeEvent.layout.width)}>
+        {chartWidth > 0 && <LineChart
           data={chartData}
-          width={Dimensions.get('window').width - 64}
+          width={chartWidth}
           height={220}
           chartConfig={{
             backgroundColor: theme.colors.surface,
@@ -161,9 +109,9 @@ export default function CashFlowPage() {
               strokeWidth: '2',
             },
           }}
-          bezier
           style={styles.chart}
-        />
+        />}
+        </View>
       </Card>
 
       <Card style={styles.statsCard}>
@@ -205,7 +153,7 @@ export default function CashFlowPage() {
 
 const styles = StyleSheet.create({
   summaryCard: {
-    margin: theme.spacing.lg,
+    marginTop: theme.spacing.sm,
     marginBottom: theme.spacing.md,
   },
   sectionTitle: {
@@ -232,7 +180,6 @@ const styles = StyleSheet.create({
     fontWeight: theme.fontWeight.bold,
   },
   chartCard: {
-    marginHorizontal: theme.spacing.lg,
     marginBottom: theme.spacing.md,
   },
   chart: {
@@ -240,7 +187,6 @@ const styles = StyleSheet.create({
     borderRadius: theme.borderRadius.md,
   },
   statsCard: {
-    margin: theme.spacing.lg,
     marginTop: theme.spacing.md,
   },
   statRow: {

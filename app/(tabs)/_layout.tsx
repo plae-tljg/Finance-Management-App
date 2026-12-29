@@ -4,24 +4,27 @@ import { Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { HapticTab } from '@/components/common/ui/HapticTab';
 import { PetAnimation } from '@/components/common/PetAnimation';
+import { useCompanion } from '@/components/companion/useCompanion';
+import { useReducedMotion } from '@/components/companion/Whale';
 import theme from '@/theme';
 
 const IS_WEB = Platform.OS === 'web';
 
 export default function TabLayout() {
-  const pathname = usePathname();
+  const pathname = usePathname().split('#')[0];
+  const { prefs } = useCompanion();
+  const still = useReducedMotion(prefs.reduceMotion);
 
-  // The pet floats above the page content. On the Add screen it would sit
-  // on top of the primary 保存 button and swallow taps meant for it, so the
-  // mascot stays out of the way while the user is entering a record.
-  const showPet = !IS_WEB && pathname !== '/add';
+  // Opt in only on browsing screens, keeping new forms and stacked routes clear.
+  const showPet = pathname === '/' || pathname === '/details';
 
   return (
     <>
-      {showPet ? <PetAnimation /> : null}
       <Tabs
         screenOptions={{
           headerShown: false,
+          animation: IS_WEB || still ? 'none' : 'fade',
+          tabBarHideOnKeyboard: true,
           // On web the WebShell renders a top nav; hide the bottom tab
           // bar so the page doesn't end up with two competing navs.
           tabBarStyle: IS_WEB
@@ -84,6 +87,7 @@ export default function TabLayout() {
           }}
         />
       </Tabs>
+      <PetAnimation visible={showPet} />
     </>
   );
 }

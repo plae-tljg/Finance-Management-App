@@ -12,7 +12,10 @@ export const SCHEMA_VERSIONS = {
   v3: '1.2.0',
   v4: '1.3.0',
   v5: '1.4.0',
+  v6: '1.5.0',
 };
+
+export const CURRENT_SCHEMA_VERSION = 6;
 
 export const SCHEMAS = {
   categories: CategoryQueries.CREATE_TABLE,

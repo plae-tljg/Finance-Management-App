@@ -1,632 +1,84 @@
-# API 参考
+# API 参考：v6 账本
 
-## FinanceContext
+## 入口与数据范围
 
-全局状态管理上下文，提供所有财务数据的访问和管理接口。
+`useDatabaseSetup()` 提供 `databaseService`、`isReady`、`error` 和 `retry`。业务服务按数据库实例复用。等 `isReady` 后再查询。`useFinance()` 提供首页最近 3 笔 `transactions`、`budgets`、`categories`、`accounts`、`goals`、`accountMonthlyBalances`、`chartData` 和 `refreshAllData()`。整月报表直接调用服务。
 
-### 类型定义
+```ts
+import { databaseService } from '@/services/database';
+import { useTransactionService } from '@/services/business/TransactionService';
 
-```typescript
-interface FinanceState {
-  transactions: Transaction[];
-  categories: Category[];
-  budgets: Budget[];
-  accounts: Account[];
-  bankBalances: BankBalance[];
-}
-
-interface FinanceContextType {
-  state: FinanceState;
-  isLoading: boolean;
-  error: string | null;
-  // 交易操作
-  addTransaction: (tx: Omit<Transaction, 'id'>) => Promise<void>;
-  updateTransaction: (id: number, data: Partial<Transaction>) => Promise<void>;
-  deleteTransaction: (id: number) => Promise<void>;
-  getTransactionById: (id: number) => Promise<Transaction | null>;
-  getTransactionsByDateRange: (start: string, end: string) => Promise<Transaction[]>;
-  // 分类操作
-  addCategory: (cat: Omit<Category, 'id'>) => Promise<void>;
-  updateCategory: (id: number, data: Partial<Category>) => Promise<void>;
-  deleteCategory: (id: number) => Promise<void>;
-  // 预算操作
-  addBudget: (budget: Omit<Budget, 'id'>) => Promise<void>;
-  updateBudget: (id: number, data: Partial<Budget>) => Promise<void>;
-  deleteBudget: (id: number) => Promise<void>;
-  // 账户操作
-  addAccount: (account: Omit<Account, 'id'>) => Promise<void>;
-  updateAccount: (id: number, data: Partial<Account>) => Promise<void>;
-  deleteAccount: (id: number) => Promise<void>;
-  // 银行余额操作
-  addBankBalance: (balance: Omit<BankBalance, 'id'>) => Promise<void>;
-  updateBankBalance: (id: number, data: Partial<BankBalance>) => Promise<void>;
-  // 数据重载
-  reloadData: () => Promise<void>;
-}
+const service = useTransactionService(databaseService);
+const rows = await service.getTransactionsByMonth(2026, 1); // 1–12，本地月份
 ```
 
-### 使用方法
+### TransactionService
 
-```typescript
-import { useFinance } from '@/contexts/FinanceContext';
+| 方法 | 语义 |
+|---|---|
+| `getTransactions()` / `getRecentTransactions(limit)` | 全部流水 / 有上限的最近记录 |
+| `getTransactionById(id)` | 读取单笔 |
+| `getTransactionsByMonth(year, month)` | 在相邻日期范围内按本地日历精确筛选 |
+| `getTransactionsByDateRange(start, end)` | 存储时间字符串，左闭右开 |
+| `getTransactionsByAccountId(id)` / `getTransactionsByMonthAndAccount(year, month, id)` | 同时匹配转出和转入 |
+| `getTransactionsByCategoryId(id)` / `getTransactionsByBudgetId(id)` | 按关联查询 |
+| `createTransaction(entry)` | 校验并保存，返回带 ID 的记录 |
+| `updateTransaction(id, changes)` / `deleteTransaction(id)` | 返回是否成功；清空备注传 `description: null` |
+| `getTotalIncome()` / `getTotalExpense()` | 全账本收入、支出；支出含转账手续费 |
 
-function MyComponent() {
-  const { state, addTransaction } = useFinance();
+`Entry` 为 `Transaction` 去掉 `id`、`createdAt`、`updatedAt`。字段见 [Transaction.ts](../services/database/schemas/Transaction.ts)。金额为正数，类型为 `income`、`expense` 或 `transfer`。`paymentMethod` 可选，独立于资金账户。普通收支必须指定同类型分类，账户和预算可为空。转账要求不同的两个账户，分类和预算均为空，手续费非负。编辑时仅传修改字段，保留原时间戳。`source`、`externalId` 和 `batchId` 创建后不可通过普通编辑修改。
 
-  const handleAdd = async () => {
-    await addTransaction({
-      amount: 100,
-      categoryId: 1,
-      description: '午餐',
-      date: new Date().toISOString(),
-      type: 'expense',
-    });
-  };
-
-  return (
-    // ...
-  );
-}
-```
-
----
-
-## TransactionService
-
-交易业务逻辑服务。
-
-### 方法
-
-#### `getAll(): Promise<Transaction[]>`
-
-获取所有交易记录。
-
-```typescript
-const transactions = await transactionService.getAll();
-```
-
-#### `getById(id: number): Promise<Transaction | null>`
-
-根据 ID 获取交易记录。
-
-```typescript
-const transaction = await transactionService.getById(1);
-```
-
-#### `getByCategoryId(categoryId: number): Promise<Transaction[]>`
-
-根据分类 ID 获取交易记录。
-
-```typescript
-const transactions = await transactionService.getByCategoryId(1);
-```
-
-#### `getByDateRange(startDate: string, endDate: string): Promise<Transaction[]>`
-
-根据日期范围获取交易记录。
-
-```typescript
-const transactions = await transactionService.getByDateRange('2026-01-01', '2026-01-31');
-```
-
-#### `create(data: CreateTransactionDTO): Promise<Transaction>`
-
-创建新交易。
-
-```typescript
-const newTransaction = await transactionService.create({
-  amount: 100,
-  categoryId: 1,
-  budgetId: 1,
-  accountId: 1,
-  description: '午餐',
-  date: '2026-01-15 12:00:00',
-  type: 'expense',
+```ts
+const withdrawal = await service.createTransaction({
+  type: 'transfer', name: '取现', description: null,
+  amount: 500, fee: 2, accountId: bank.id, toAccountId: cash.id,
+  categoryId: null, budgetId: null, paymentMethod: '银行卡',
+  date: new Date().toISOString(),
 });
+await service.updateTransaction(withdrawal.id, { fee: 1 });
 ```
 
-#### `update(id: number, data: Partial<Transaction>): Promise<void>`
+### 相关业务服务
 
-更新交易记录。
+服务位于 [services/business](../services/business)。各 `use…Service` 接收 `databaseService`。
 
-```typescript
-await transactionService.update(1, {
-  amount: 150,
-  description: '晚餐',
-});
-```
+| 服务 | 常用方法 |
+|---|---|
+| `AccountService` | `getAccounts()`、`getActiveAccounts()`、`createAccount(data)`、`updateAccount(id, changes)` |
+| `AccountMonthlyBalanceService` | `getAccountBalancesByMonth(year, month)`、`getPreviousMonthBalances(year, month)`、`saveBalanceEdits(year, month, edits)` |
+| `BudgetService` | `getBudgetsByMonth(year, month)`、`getBudgetById(id)`、`getBudgetRevisions(id)`、`createBudget(data)`、`updateBudget(id, changes)`、`deleteBudget(id)` |
+| `BudgetDefaultService` | `saveMonthlyDefaults(changes)`；金额 0 移除已有默认值，编辑和删除使用默认值记录的 ID |
+| `MonthPreparationService` | `getStatus(year, month)`、`prepareMonth(year, month)`；仅补缺失预算和期初建议 |
+| `CategoryService` | `getCategories()`、`getActiveCategories()`、`getCategoriesByType(type)`、`createCategory(data)`、`updateCategory(id, changes)` |
+| `GoalService` | `getGoals()`、`getGoalsInProgress()`、`getCompletedGoals()`、`createGoal(data)`、`updateGoalProgress(id, currentAmount)` |
 
-#### `delete(id: number): Promise<void>`
+`calculateReconciliation(accounts, balances, transactions)` 接收同月数据。期末预计值为已确认期初加净变动；差额为已确认期末减预计值。每个 `BalanceEdit` 是 `{ accountId, opening?, closing? }`：省略表示保留，`null` 表示撤销确认，`0` 表示确认零余额。
 
-删除交易记录。
+### 财务秘书与截图
 
-```typescript
-await transactionService.delete(1);
-```
+- `services/assistant/assistant.ts` 的 `respond(turn)` 默认本地执行。带有本轮用户授权的 `consent` 才能请求模型。支持 `AbortSignal` 和活动回调。
+- `tools.ts` 限定 `search`、`summary`、`review`、`budgets`、`reconcile`、`draft`。每轮最多 4 个请求、5 次工具调用。`draft` 每次最多起草 8 笔；`confirmDraft` 复查状态和引用后复用 `createTransaction`。
+- `AIService.ts` 识别已确认发送的截图。`importDrafts.ts` 逐笔保存选中的草稿，失败时保留剩余项目。`externalId` 支持重试去重。`readActivity(db)` 读取最近 200 次交易变化，`undoImport(db, batch, count)` 仅撤销完整、未修改的截图批次。
 
-#### `getTotalByType(type: 'income' | 'expense'): Promise<number>`
+## Android Web 模式
 
-获取某种类型交易的总金额。
+基址 `http://<phone-ip>:8080`。完整链接中的 `#token=` 只用于浏览器初始化。所有 `/api/*` 请求都必须带 `Authorization: Bearer <token>`。令牌随服务重启更换。仅在可信网络使用；HTTP 无传输加密。
 
-```typescript
-const totalExpense = await transactionService.getTotalByType('expense');
-```
-
-#### `getSummaryByCategory(startDate: string, endDate: string): Promise<CategorySummary[]>`
-
-获取按分类统计的摘要。
-
-```typescript
-const summary = await transactionService.getSummaryByCategory('2026-01-01', '2026-01-31');
-// 返回: [{ categoryId: 1, categoryName: '餐饮', total: 1500, count: 15 }, ...]
-```
-
----
-
-## CategoryService
-
-分类业务逻辑服务。
-
-### 方法
-
-#### `getAll(): Promise<Category[]>`
-
-获取所有分类。
-
-```typescript
-const categories = await categoryService.getAll();
-```
-
-#### `getById(id: number): Promise<Category | null>`
-
-根据 ID 获取分类。
-
-```typescript
-const category = await categoryService.getById(1);
-```
-
-#### `getByType(type: 'income' | 'expense'): Promise<Category[]>`
-
-根据类型获取分类。
-
-```typescript
-const expenseCategories = await categoryService.getByType('expense');
-```
-
-#### `create(data: CreateCategoryDTO): Promise<Category>`
-
-创建新分类。
-
-```typescript
-const newCategory = await categoryService.create({
-  name: '娱乐',
-  icon: '🎮',
-  type: 'expense',
-});
-```
-
-#### `update(id: number, data: Partial<Category>): Promise<void>`
-
-更新分类。
-
-```typescript
-await categoryService.update(1, {
-  icon: '🎯',
-});
-```
-
-#### `delete(id: number): Promise<void>`
-
-删除分类。
-
-```typescript
-await categoryService.delete(1);
-```
-
----
-
-## BudgetService
-
-预算业务逻辑服务。
-
-### 方法
-
-#### `getAll(): Promise<Budget[]>`
-
-获取所有预算。
-
-```typescript
-const budgets = await budgetService.getAll();
-```
-
-#### `getByMonth(month: string): Promise<Budget[]>`
-
-根据月份获取预算。
-
-```typescript
-const budgets = await budgetService.getByMonth('2026-01');
-```
-
-#### `getBudgetExecution(month: string): Promise<BudgetExecution[]>`
-
-获取预算执行情况。
-
-```typescript
-const execution = await budgetService.getBudgetExecution('2026-01');
-// 返回: [{ budgetId: 1, name: '餐饮', budgetAmount: 2000, totalSpent: 1500, isExceeded: false }, ...]
-```
-
-#### `create(data: CreateBudgetDTO): Promise<Budget>`
-
-创建新预算。
-
-```typescript
-const newBudget = await budgetService.create({
-  name: '餐饮预算',
-  categoryId: 1,
-  amount: 2000,
-  period: 'monthly',
-  startDate: '2026-01-01',
-  endDate: '2026-01-31',
-  month: '2026-01',
-});
-```
-
-#### `update(id: number, data: Partial<Budget>): Promise<void>`
-
-更新预算。
-
-#### `delete(id: number): Promise<void>`
-
-删除预算。
-
----
-
-## AccountService
-
-账户业务逻辑服务。
-
-### 方法
-
-#### `getAll(): Promise<Account[]>`
-
-获取所有账户。
-
-```typescript
-const accounts = await accountService.getAll();
-```
-
-#### `getActive(): Promise<Account[]>`
-
-获取活跃账户。
-
-```typescript
-const accounts = await accountService.getActive();
-```
-
-#### `getById(id: number): Promise<Account | null>`
-
-根据 ID 获取账户。
-
-#### `create(data: CreateAccountDTO): Promise<Account>`
-
-创建新账户。
-
-```typescript
-const newAccount = await accountService.create({
-  name: '我的银行卡',
-  type: 'bank',
-  icon: '💳',
-  color: '#007AFF',
-});
-```
-
-#### `updateBalance(id: number, balance: number): Promise<void>`
-
-更新账户余额。
-
-```typescript
-await accountService.updateBalance(1, 5000);
-```
-
-#### `delete(id: number): Promise<void>`
-
-删除账户。
-
----
-
-## BankBalanceService
-
-银行余额业务逻辑服务。
-
-### 方法
-
-#### `getAll(): Promise<BankBalance[]>`
-
-获取所有银行余额记录。
-
-```typescript
-const balances = await bankBalanceService.getAll();
-```
-
-#### `getByYear(year: number): Promise<BankBalance[]>`
-
-根据年份获取银行余额记录。
-
-```typescript
-const balances = await bankBalanceService.getByYear(2026);
-```
-
-#### `getByYearMonth(year: number, month: number): Promise<BankBalance | null>`
-
-根据年月获取银行余额记录。
-
-```typescript
-const balance = await bankBalanceService.getByYearMonth(2026, 1);
-```
-
-#### `create(data: CreateBankBalanceDTO): Promise<BankBalance>`
-
-创建银行余额记录。
-
-```typescript
-const newBalance = await bankBalanceService.create({
-  year: 2026,
-  month: 1,
-  openingBalance: 87708.12,
-  closingBalance: 97170.96,
-});
-```
-
-#### `update(id: number, data: Partial<BankBalance>): Promise<void>`
-
-更新银行余额记录。
-
----
-
-## Repository 接口
-
-基础数据访问接口。
-
-### IRepository<T>
-
-```typescript
-interface IRepository<T> {
-  findAll(): Promise<T[]>;
-  findById(id: number): Promise<T | null>;
-  insert(data: Omit<T, 'id'>): Promise<number>;
-  update(id: number, data: Partial<T>): Promise<void>;
-  delete(id: number): Promise<void>;
-}
-```
-
-### 使用示例
-
-```typescript
-class TransactionRepository extends BaseRepository<Transaction> {
-  constructor(db: SQLiteDatabase) {
-    super(db, TransactionSchema, TransactionQueries);
-  }
-
-  async findByDateRange(startDate: string, endDate: string): Promise<Transaction[]> {
-    const result = await this.databaseService.query(
-      TransactionQueries.FIND_BY_DATE_RANGE,
-      [startDate, endDate]
-    );
-    return result.rows._array as Transaction[];
-  }
-}
-```
-
----
-
-## 数据类型
-
-### Transaction
-
-```typescript
-interface Transaction {
-  id: number;
-  amount: number;
-  categoryId: number;
-  budgetId: number;
-  accountId: number;
-  description: string | null;
-  date: string;
-  type: 'income' | 'expense';
-  createdAt: string;
-  updatedAt: string;
-}
-```
-
-### Category
-
-```typescript
-interface Category {
-  id: number;
-  name: string;
-  icon: string;
-  type: 'income' | 'expense';
-  sortOrder: number;
-  isDefault: boolean;
-  isActive: boolean;
-  createdAt: string;
-  updatedAt: string;
-}
-```
-
-### Budget
-
-```typescript
-interface Budget {
-  id: number;
-  name: string;
-  categoryId: number;
-  amount: number;
-  period: 'daily' | 'weekly' | 'monthly' | 'yearly';
-  startDate: string;
-  endDate: string;
-  month: string;
-  isRegular: boolean;
-  isBudgetExceeded: boolean;
-  createdAt: string;
-  updatedAt: string;
-}
-```
-
-### Account
-
-```typescript
-interface Account {
-  id: number;
-  name: string;
-  type: 'cash' | 'bank' | 'digital_wallet' | 'savings' | 'other';
-  icon: string;
-  color: string;
-  balance: number;
-  isActive: boolean;
-  sortOrder: number;
-  createdAt: string;
-  updatedAt: string;
-}
-```
-
-### BankBalance
-
-```typescript
-interface BankBalance {
-  id: number;
-  year: number;
-  month: number;
-  openingBalance: number;
-  closingBalance: number;
-  createdAt: string;
-  updatedAt: string;
-}
-```
-
----
-
-## Web 模式 REST API
-
-当应用开启「Web 模式」时，Android 进程内嵌的 `FinanceHttpServer`（Kotlin + NanoHTTPD）会暴露以下端点。所有 `/api/*` 端点都需要 `Authorization: Bearer <token>` header（或 `?token=<token>` 查询参数）；token 在打开 Web 模式时一次性生成。
-
-**Base URL：** `http://<phone-ip>:8080`
-
-### 通用
-
-| 方法 | 路径 | 说明 |
+| 方法 | 路径 | 返回 / 请求 |
 |---|---|---|
-| `GET` | `/api/health` | 健康检查，返回 `{ ok: true, schemaVersion: 5 }` |
-| `GET` | `/api/schema` | 返回所有表的 DDL 和当前 schema 版本 |
+| GET | `/api/health` | `{ "ok": true, "schemaVersion": 6 }` |
+| GET | `/api/schema/status` | `{ schemaVersion, tables }`，表名映射至列名数组 |
+| GET | `/api/transactions?withCategory=1&limit=3` | 带分类和资金账户名称的最近交易 |
+| GET | `/api/transactions/summary/by-category`、`by-budget`、`by-account` | 分组汇总，接受 `startDate`、`endDate` |
+| GET | `/api/ledger-activity` | 最近 200 条操作 |
+| GET | `/api/budget-revisions?budgetId=9` | 按 ID 倒序返回修订 |
+| POST | `/api/undo-import` | `{ batch, count }` → `{ changes }`，数量不符时不执行删除 |
+| POST | `/api/monthly-edits` | `{ year, month, balances: BalanceEdit[] }` 或 `{ defaults: [{ id?, categoryId, amount }] }`，整次保存用同一事务 |
 
-### 账户 (accounts)
+集合 `/api/{transactions,budgets,budget-defaults,categories,accounts,goals,account-monthly-balances}` 支持 `GET` 列表、`POST` 创建。条目 `/{id}` 支持 `GET`、`PUT` / `PATCH` 部分更新、`DELETE`。创建返回 `201` 和保存后的行。月度余额以账户、年份、月份定位，`onlyIfMissing: true` 可避免覆盖已有记录。
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| `GET` | `/api/accounts` | 列出所有账户 |
-| `GET` | `/api/accounts/:id` | 按 ID 获取账户 |
-| `POST` | `/api/accounts` | 创建账户 |
-| `PUT` | `/api/accounts/:id` | 更新账户（部分字段即可） |
-| `PATCH` | `/api/accounts/:id/balance` | 仅更新余额（用于交易后调整） |
-| `DELETE` | `/api/accounts/:id` | 删除账户 |
+请求体为 UTF-8 JSON，最大 1 MiB。常见状态码：`400` 请求无效、`401` 验证失败、`404` 条目不存在、`409` 数据约束冲突。浏览器使用 `web/api/ApiClient.ts` 及 `services/database/web/WebDatabase.ts`，不向手机发送 SQL。初始化、恢复、重置都不通过 HTTP 提供。
 
-### 分类 (categories)
+## SQLite 与启动
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| `GET` | `/api/categories` | 列出所有分类 |
-| `GET` | `/api/categories/:id` | 按 ID 获取分类 |
-| `POST` | `/api/categories` | 创建分类 |
-| `PUT` | `/api/categories/:id` | 更新分类 |
-| `DELETE` | `/api/categories/:id` | 删除分类 |
-
-### 交易 (transactions)
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| `GET` | `/api/transactions` | 列出所有交易 |
-| `GET` | `/api/transactions/:id` | 按 ID 获取交易 |
-| `POST` | `/api/transactions` | 创建交易 |
-| `PUT` | `/api/transactions/:id` | 更新交易 |
-| `DELETE` | `/api/transactions/:id` | 删除交易 |
-
-### 预算 (budgets) / 预算模板 (budget_defaults)
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| `GET` | `/api/budgets` | 列出所有预算 |
-| `GET` | `/api/budgets/:id` | 按 ID 获取预算 |
-| `POST` | `/api/budgets` | 创建预算 |
-| `PUT` | `/api/budgets/:id` | 更新预算 |
-| `DELETE` | `/api/budgets/:id` | 删除预算 |
-| `GET` | `/api/budget-defaults` | 列出所有预算模板 |
-| `POST` | `/api/budget-defaults` | 创建预算模板 |
-| `PUT` | `/api/budget-defaults/:id` | 更新预算模板 |
-| `DELETE` | `/api/budget-defaults/:id` | 删除预算模板 |
-
-### 目标 (goals) / 账户月度余额 (account-monthly-balances)
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| `GET` | `/api/goals` | 列出所有目标 |
-| `POST` | `/api/goals` | 创建目标 |
-| `PUT` | `/api/goals/:id` | 更新目标 |
-| `DELETE` | `/api/goals/:id` | 删除目标 |
-| `GET` | `/api/account-monthly-balances` | 列出所有账户月度余额 |
-| `POST` | `/api/account-monthly-balances` | 创建 |
-| `PUT` | `/api/account-monthly-balances/:id` | 更新 |
-| `DELETE` | `/api/account-monthly-balances/:id` | 删除 |
-
-### 请求/响应格式
-
-请求体和响应体都是 JSON。`POST`/`PUT` 的字段直接对应表列（camelCase 即可，server 自动映射）：
-
-```json
-// POST /api/transactions
-{
-  "amount": 100,
-  "categoryId": 1,
-  "budgetId": null,
-  "accountId": 1,
-  "description": "午餐",
-  "date": "2026-01-15T12:00:00.000Z",
-  "type": "expense"
-}
-
-// 200 OK
-{
-  "ok": true,
-  "id": 42
-}
-```
-
-错误响应：
-
-```json
-// 401 Unauthorized（token 缺失或错误）
-{ "error": "Missing or invalid token" }
-
-// 404 Not Found
-{ "error": "Account not found: 999" }
-
-// 400 Bad Request（SQL 解析失败 / 字段缺失）
-{ "error": "Invalid request body" }
-```
-
-### Web 侧实现
-
-Web 端不直接发 HTTP；它走 `DatabaseServiceFacade` 接口，由 `WebDatabase` 拦截 SQL 调用并翻译成对以上端点的请求。代码入口：
-
-- `web/api/ApiClient.ts` — HTTP 客户端，自动注入 Bearer token
-- `web/api/endpoints.ts` — 类型化端点（`AccountsApi.update(id, data)` 等）
-- `services/database/web/WebDatabase.ts` — SQL → REST 翻译器
-
-如果想直接用 curl 调试（不在浏览器里），在 token URL 后面带 `?token=xxx` 即可：
-
-```bash
-curl -X GET 'http://192.168.1.10:8080/api/health?token=1234'
-curl -X POST 'http://192.168.1.10:8080/api/transactions?token=1234' \
-  -H 'Content-Type: application/json' \
-  -d '{"amount":50,"categoryId":1,"accountId":1,"type":"expense","date":"2026-01-15T12:00:00.000Z"}'
-```
+`hooks/useDatabaseSetup.native.ts` 打开 `FinanceManager.db`，调用 `startLocalLedger`。`initializeDatabase` 检查版本；旧账本在任何 DDL 前进行一次本机备份，`migrateLedger` 在事务内创建缺失的表、升级历史字段、添加触发器并写版本。原生写入事务使用 `databaseService.transaction(async tx => …)`，回调中应只用 `tx` 调用仓库。后台浏览器对同一文件的写入由 Android 的 SQLite 连接负责。

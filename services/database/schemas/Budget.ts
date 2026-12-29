@@ -5,6 +5,7 @@ export interface Budget {
   categoryId: number;
   accountId: number | null;
   amount: number;
+  readonly originalAmount?: number | null;
   period: 'daily' | 'weekly' | 'monthly' | 'yearly';
   startDate: string;
   endDate: string;
@@ -15,9 +16,18 @@ export interface Budget {
   isBudgetExceeded: boolean;
 }
 
+export interface BudgetRevision {
+  id: number;
+  budgetId: number;
+  oldAmount: number | null;
+  newAmount: number;
+  changedAt: string;
+}
+
 export interface BudgetWithCategory extends Budget {
   categoryName: string;
   categoryIcon: string;
+  categoryType: 'income' | 'expense';
   spent: number;
 }
 
@@ -36,6 +46,7 @@ export const BudgetQueries = {
       categoryId INTEGER NOT NULL,
       accountId INTEGER DEFAULT NULL,
       amount DECIMAL(10,2) NOT NULL,
+      originalAmount REAL,
       period TEXT NOT NULL CHECK(period IN ('daily', 'weekly', 'monthly', 'yearly')),
       startDate TEXT NOT NULL,
       endDate TEXT NOT NULL,
@@ -60,29 +71,21 @@ export const BudgetQueries = {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `,
 
-  UPDATE: `
-    UPDATE budgets
-    SET name = COALESCE(?, name),
-        description = COALESCE(?, description),
-        categoryId = COALESCE(?, categoryId),
-        accountId = COALESCE(?, accountId),
-        amount = COALESCE(?, amount),
-        period = COALESCE(?, period),
-        startDate = COALESCE(?, startDate),
-        endDate = COALESCE(?, endDate),
-        month = COALESCE(?, month),
-        isRegular = COALESCE(?, isRegular),
-        isBudgetExceeded = COALESCE(?, isBudgetExceeded),
-        updatedAt = CURRENT_TIMESTAMP
-    WHERE id = ?
-  `,
-
   ADD_COLUMNS_MIGRATION: `
     ALTER TABLE budgets ADD COLUMN isRegular INTEGER DEFAULT 0;
     ALTER TABLE budgets ADD COLUMN isBudgetExceeded INTEGER DEFAULT 0;
   `,
 
-  DELETE: 'DELETE FROM budgets WHERE id = ?',
+  HAS_TRANSACTIONS: 'SELECT id FROM transactions WHERE budgetId = ? LIMIT 1',
+
+  // Web 模式按 FROM 子句分发请求；引用子查询表名，避免误发为删除交易。
+  DELETE: `DELETE FROM budgets WHERE id = ?
+    AND NOT EXISTS (SELECT 1 FROM "TRANSACTIONS" WHERE budgetId = budgets.id)`,
+
+  FIND_REVISIONS: 'SELECT * FROM budget_revisions WHERE budgetId = ? ORDER BY id DESC',
+
+  FIND_ACTIVITY: `SELECT budgetId, date, type, amount FROM transactions WHERE date >= ? AND date < ?
+    AND budgetId IS NOT NULL AND type IN ('expense', 'income')`,
 
   FIND_BY_ID: 'SELECT * FROM budgets WHERE id = ?',
 
@@ -106,7 +109,7 @@ export const BudgetQueries = {
   `,
 
   FIND_BY_MONTH_WITH_CATEGORY: `
-    SELECT b.*, c.name as categoryName, c.type as categoryType
+    SELECT b.*, c.name as categoryName, c.icon as categoryIcon, c.type as categoryType
     FROM budgets b
     LEFT JOIN categories c ON b.categoryId = c.id
     WHERE b.month = ?
@@ -120,14 +123,14 @@ export const BudgetQueries = {
   `,
 
   FIND_ALL_WITH_CATEGORY: `
-    SELECT b.*, c.name as categoryName, c.type as categoryType
+    SELECT b.*, c.name as categoryName, c.icon as categoryIcon, c.type as categoryType
     FROM budgets b
     LEFT JOIN categories c ON b.categoryId = c.id
     ORDER BY b.month DESC, b.categoryId ASC
   `,
 
   FIND_BY_ID_WITH_CATEGORY: `
-    SELECT b.*, c.name as categoryName, c.type as categoryType
+    SELECT b.*, c.name as categoryName, c.icon as categoryIcon, c.type as categoryType
     FROM budgets b
     LEFT JOIN categories c ON b.categoryId = c.id
     WHERE b.id = ?
@@ -135,14 +138,8 @@ export const BudgetQueries = {
 
   COUNT_ALL: 'SELECT COUNT(*) as count FROM budgets',
 
-  // 添加一个函数来生成动态 UPDATE 查询
-  generateUpdateQuery: (fields: string[]): string => {
-    const setClause = fields.map(field => {
-      // 转换 camelCase 到 snake_case
-      const dbField = field.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`);
-      return `${dbField} = ?`;
-    }).join(', ');
-    
+  generateUpdateQuery: (fields: UpdatableFields[]): string => {
+    const setClause = fields.map(field => `${field} = ?`).join(', ');
     return `UPDATE budgets SET ${setClause}, updatedAt = CURRENT_TIMESTAMP WHERE id = ?`;
   },
-} as const; 
+} as const;

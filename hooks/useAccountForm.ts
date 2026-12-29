@@ -1,7 +1,7 @@
 import { useState, useCallback } from 'react';
 import { useAccountService } from '@/services/business/AccountService';
 import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
-import type { Account } from '@/services/database/schemas/Account';
+import { isTrackingEnabled, type Account } from '@/services/database/schemas/Account';
 
 interface UseAccountFormOptions {
   account?: Account | null;
@@ -13,7 +13,7 @@ interface UseAccountFormReturn {
   type: Account['type'];
   icon: string;
   color: string;
-  balance: string;
+  trackingEnabled: boolean;
   isActive: boolean;
   sortOrder: number;
   isLoading: boolean;
@@ -21,7 +21,7 @@ interface UseAccountFormReturn {
   setType: (type: Account['type']) => void;
   setIcon: (icon: string) => void;
   setColor: (color: string) => void;
-  setBalance: (balance: string) => void;
+  setTrackingEnabled: (enabled: boolean) => void;
   setIsActive: (active: boolean) => void;
   setSortOrder: (order: number) => void;
   resetForm: () => void;
@@ -37,7 +37,10 @@ export function useAccountForm(options: UseAccountFormOptions = {}): UseAccountF
   const [type, setType] = useState<Account['type']>(account?.type || 'cash');
   const [icon, setIcon] = useState(account?.icon || '💵');
   const [color, setColor] = useState(account?.color || '#34C759');
-  const [balance, setBalance] = useState(account?.balance.toString() || '0');
+  const [trackingChoice, setTrackingEnabled] = useState<boolean | undefined>(
+    account ? isTrackingEnabled(account) : undefined,
+  );
+  const trackingEnabled = isTrackingEnabled({ type, trackingEnabled: trackingChoice });
   const [isActive, setIsActive] = useState(account?.isActive ?? true);
   const [sortOrder, setSortOrder] = useState(account?.sortOrder || 0);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -47,7 +50,7 @@ export function useAccountForm(options: UseAccountFormOptions = {}): UseAccountF
     setType('cash');
     setIcon('💵');
     setColor('#34C759');
-    setBalance('0');
+    setTrackingEnabled(undefined);
     setIsActive(true);
     setSortOrder(0);
   }, []);
@@ -71,15 +74,16 @@ export function useAccountForm(options: UseAccountFormOptions = {}): UseAccountF
         type,
         icon,
         color,
-        balance: parseFloat(balance) || 0,
+        trackingEnabled,
         isActive,
         sortOrder,
       };
 
       if (account?.id) {
-        await accountService.updateAccount(account.id, accountData);
+        const saved = await accountService.updateAccount(account.id, accountData);
+        if (!saved) throw new Error('账户不存在');
       } else {
-        await accountService.createAccount(accountData);
+        await accountService.createAccount({ ...accountData, balance: 0 });
       }
 
       onSuccess?.();
@@ -91,14 +95,14 @@ export function useAccountForm(options: UseAccountFormOptions = {}): UseAccountF
     } finally {
       setIsSubmitting(false);
     }
-  }, [accountService, isReady, account, name, type, icon, color, balance, isActive, sortOrder, onSuccess]);
+  }, [accountService, isReady, account, name, type, icon, color, trackingEnabled, isActive, sortOrder, onSuccess]);
 
   return {
     name,
     type,
     icon,
     color,
-    balance,
+    trackingEnabled,
     isActive,
     sortOrder,
     isLoading: isSubmitting,
@@ -106,7 +110,7 @@ export function useAccountForm(options: UseAccountFormOptions = {}): UseAccountF
     setType,
     setIcon,
     setColor,
-    setBalance,
+    setTrackingEnabled,
     setIsActive,
     setSortOrder,
     resetForm,

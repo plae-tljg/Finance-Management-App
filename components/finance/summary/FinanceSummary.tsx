@@ -4,7 +4,8 @@ import { Text } from '@/components/base/Text';
 import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
 import { useTransactionService } from '@/services/business/TransactionService';
 import { LoadingView } from '@/components/base/LoadingView';
-import { databaseService } from '@/services/database/DatabaseService';
+import { parseTransactionDate } from '@/utils/transactionDate';
+import { cashTotals } from '@/services/business/insights';
 import { useTransactionUpdate } from '@/hooks/useDatabaseEvent';
 
 const styles = StyleSheet.create({
@@ -74,28 +75,13 @@ export function FinanceSummary() {
     }
   });
 
-  const transactionService = React.useMemo(
-    () => dbService ? useTransactionService(dbService) : null,
-    [dbService]
-  );
-
-  React.useEffect(() => {
-    if (!isReady || !transactionService) return;
-    loadSummary();
-  }, [isReady, transactionService]);
-
-  // 监听交易更新事件
-  useTransactionUpdate(() => {
-    if (transactionService) {
-      loadSummary();
-    }
-  });
-
-  async function loadSummary() {
-    if (!transactionService) return;
+  const transactionService = useTransactionService(dbService);
+  const loadSummary = React.useCallback(async () => {
+    if (!isReady) return;
     
     try {
-      const transactions = await transactionService.getTransactions();
+      const transactions = (await transactionService.getTransactions()).filter(t =>
+        (t.type !== 'transfer' || t.fee) && Number.isFinite(parseTransactionDate(t.date).getTime()));
       
       if (transactions.length === 0) {
         setSummary({
@@ -112,19 +98,10 @@ export function FinanceSummary() {
       }
 
       // 计算财务摘要
-      const summary = transactions.reduce((acc, transaction) => {
-        if (transaction.type === 'income') {
-          acc.totalIncome += transaction.amount;
-        } else {
-          acc.totalExpense += transaction.amount;
-        }
-        return acc;
-      }, { totalIncome: 0, totalExpense: 0, balance: 0 });
-      
-      summary.balance = summary.totalIncome - summary.totalExpense;
+      const { income, expense, balance } = cashTotals(transactions);
 
       // 计算时间范围
-      const dates = transactions.map(t => new Date(t.date)).sort((a, b) => a.getTime() - b.getTime());
+      const dates = transactions.map(t => parseTransactionDate(t.date)).sort((a, b) => a.getTime() - b.getTime());
       const startDate = dates[0];
       const endDate = dates[dates.length - 1];
       
@@ -132,7 +109,7 @@ export function FinanceSummary() {
       const monthsCount = calculateMonthsBetween(startDate, endDate);
       
       setSummary({
-        ...summary,
+        totalIncome: income, totalExpense: expense, balance,
         timeRange: {
           startDate,
           endDate,
@@ -142,7 +119,10 @@ export function FinanceSummary() {
     } catch (err) {
       console.error('加载财务摘要失败:', err);
     }
-  }
+  }, [isReady, transactionService]);
+
+  React.useEffect(() => { void loadSummary(); }, [loadSummary]);
+  useTransactionUpdate(loadSummary);
 
   // 计算两个日期之间的月份数
   function calculateMonthsBetween(startDate: Date, endDate: Date): number {
@@ -216,4 +196,4 @@ export function FinanceSummary() {
       </View>
     </View>
   );
-} 
+}

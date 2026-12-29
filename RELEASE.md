@@ -16,9 +16,9 @@ $env:Path = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:ANDROID_HO
 #    edit android/app/build.gradle:  versionCode 2, versionName "1.1.0"
 
 # 3. add data migrations if the schema/defaults changed
-#    edit services/database/initialize.ts MIGRATIONS array
+#    update services/database/initialize.ts and ledgerMigration.ts
 #    ALWAYS write the new version to be idempotent (skip if exists by name)
-#    bump CURRENT_SCHEMA_VERSION
+#    bump CURRENT_SCHEMA_VERSION in services/database/schemas/index.ts and Database.SCHEMA_VERSION in Kotlin
 
 # 4. build everything in one shot
 powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
@@ -32,22 +32,9 @@ adb shell monkey -p com.anonymous.financemanager -c android.intent.category.LAUN
 
 ## Data migration rules (the part that bit us)
 
-This app ships defaults (categories, accounts) via two paths, and **both
-must be idempotent** so we never duplicate rows on update:
+`startLocalLedger` checks the installed version before DDL and saves a verified snapshot of an existing older ledger. `migrateLedger` consolidates upgrades through v6 in one SQLite transaction; restore uses the same migration on a temporary copy. Future versions should add a distinct version-gated step for both paths and keep the v6 step restricted to pre-v6 inputs. Default categories are checked by name; default accounts are created only for an empty accounts table.
 
-1. **Fresh install / `resetDatabase` path** — `initializeDefaultData()` in
-   `services/database/initialize.ts`. Runs after tables are created and
-   the schema-version check passes. Use name-based skip:
-   `DEFAULT_CATEGORIES.filter(c => !existingNames.has(c.name))`.
-
-2. **Upgrade path** — the `MIGRATIONS` array. For v5 (the categories
-   backfill), each `INSERT` checks the existing name set first and
-   skips. Same pattern, same goal: never insert a duplicate.
-
-After any change to `DEFAULT_CATEGORIES` (or any other default row), add
-a new entry to `MIGRATIONS` that uses the name-based skip. Bump
-`CURRENT_SCHEMA_VERSION`. Existing installs run it once on first launch
-of the new APK.
+Run the repeated-startup fixtures in `__tests__/databaseBackup.test.ts`. Verify package ID and signer against the previous APK before an in-place update. Never uninstall to work around a signer mismatch on a device holding the ledger.
 
 ## Versioning
 

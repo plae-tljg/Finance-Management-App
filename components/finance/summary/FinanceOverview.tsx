@@ -1,73 +1,72 @@
-import React, { useEffect } from 'react';
+import React, { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { Text } from '@/components/base/Text';
 import { Card } from '@/components/base/Card';
 import { LineChart } from 'react-native-chart-kit';
-import { Dimensions } from 'react-native';
 import { useFinance } from '@/contexts/FinanceContext';
 import { withDataLoading } from '@/components/base/withDataLoading';
 import theme from '@/theme';
 
-interface FinanceOverviewProps {
-  isReady: boolean;
-}
-
-function FinanceOverviewBase({ isReady }: FinanceOverviewProps) {
-  const { chartData, loadChartData } = useFinance();
-
-  useEffect(() => {
-    if (isReady) {
-      loadChartData();
-    }
-  }, [isReady, loadChartData]);
+const WeeklyChart = React.memo(function WeeklyChart({ chartData }: { chartData: ReturnType<typeof useFinance>['chartData'] }) {
+  const [width, setWidth] = useState(0);
+  const peak = Math.max(0, ...chartData.datasets[0].data);
 
   return (
-    <View style={styles.content}>
       <Card style={styles.card}>
         <Text style={styles.sectionTitle}>本周支出趋势</Text>
-        <LineChart
+        <View onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+        {width > 0 && chartData.datasets[0]?.data.length > 0 && <LineChart
           data={chartData}
-          width={Dimensions.get('window').width - 64}
-          height={200}
+          fromZero
+          width={width}
+          // Chart Kit puts weekday baselines at 75% height + 40 dp.
+          // Leave space below the glyphs inside the SVG viewport.
+          height={176}
+          xLabelsOffset={-5}
+          withVerticalLines={false}
           chartConfig={{
             backgroundColor: theme.colors.surface,
             backgroundGradientFrom: theme.colors.surface,
             backgroundGradientTo: theme.colors.surface,
-            decimalPlaces: 0,
+            decimalPlaces: peak > 0 && peak < 4 ? 2 : 0,
             color: () => theme.colors.primary,
             labelColor: () => theme.colors.textSecondary,
+            propsForBackgroundLines: { stroke: '#DFE6F0', strokeDasharray: '4 4' },
             style: {
               borderRadius: theme.borderRadius.md,
             },
             propsForDots: {
-              r: '4',
+              r: '3',
               strokeWidth: '2',
               stroke: theme.colors.primary,
             },
           }}
-          bezier
           style={styles.chart}
-        />
+        />}
+        </View>
       </Card>
-    </View>
   );
+});
+
+function FinanceOverviewBase() {
+  const { chartData } = useFinance();
+  return <WeeklyChart chartData={chartData} />;
 }
 
 const styles = StyleSheet.create({
-  content: {
-    padding: theme.spacing.md,
-  },
   card: {
-    padding: theme.spacing.md,
+    padding: theme.spacing.lg,
+    marginTop: theme.spacing.xs,
+    marginBottom: theme.spacing.md,
+    borderRadius: theme.borderRadius.lg,
   },
   sectionTitle: {
     fontSize: theme.fontSize.md,
     fontWeight: theme.fontWeight.semibold,
     color: theme.colors.text,
-    marginBottom: theme.spacing.md,
+    marginBottom: theme.spacing.xs,
   },
   chart: {
-    marginVertical: theme.spacing.sm,
     borderRadius: theme.borderRadius.md,
   },
 });

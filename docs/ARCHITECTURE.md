@@ -63,8 +63,7 @@
 
 平台相关的初始化也用 `*.native.ts(x)` / `*.web.ts(x)` 文件分离：
 - `hooks/useDatabaseSetup.native.ts` —— 初始化 expo-sqlite + 建表
-- `hooks/useDatabaseSetup.web.ts` —— 从 URL `?token=` 取 token、连 REST
-- `components/common/DatabaseProviders.{native,web}.tsx` —— 平台专属的 Provider 包装
+- `hooks/useDatabaseSetup.web.ts` —— 从 `#token=` 读取本次令牌，移除片段并通过同源 REST 连接手机
 
 `metro.config.js` 给 `expo-sqlite` 加了别名：Web 打包时所有 `require('expo-sqlite')` 都被替换成 `web/expo-sqlite.web.stub.js`（一个 no-op 桩），保证 Web bundle 里不会带原生模块。
 
@@ -78,7 +77,7 @@
 |---|---|
 | `android/app/src/main/java/.../webserver/FinanceHttpServer.kt` | NanoHTTPD 服务器，路由 /api/* 到 SQLite，路由 /* 到 assets/web/ |
 | `android/app/src/main/java/.../webserver/Database.kt` | 共享数据库 helper（与原生 DatabaseService 读同一份文件） |
-| `android/app/src/main/java/.../webserver/Schemas.kt` | 表 DDL（与 TypeScript Schemas 一一对应，schema version 5） |
+| `services/database/initialize.ts`、`ledgerMigration.ts` | Expo 初始化并迁移到 v6，Kotlin 仅校验现有版本 |
 | `android/app/src/main/java/.../webserver/WebServerModule.kt` | React Native 原生模块封装（`FinanceWebServer.start/stop/getConfig`） |
 | `web/api/ApiClient.ts` | Web 侧 HTTP 客户端，自动注入 Bearer token |
 | `web/api/endpoints.ts` | 类型化 REST 端点（AccountsApi、TransactionsApi 等） |
@@ -95,10 +94,19 @@ PUT    /api/accounts/:id
 DELETE /api/accounts/:id
 GET    /api/categories
 ... (transactions, budgets, goals, account-monthly-balances, etc.)
-GET    /api/schema                        // 返回表 DDL
+GET    /api/schema/status                 // 表、列和版本
+POST   /api/monthly-edits                 // 余额或预算默认值整表单事务
+POST   /api/undo-import                   // 检查并撤销截图批次
 ```
 
-所有 `/api/*` 端点都要求请求带 `Authorization: Bearer <token>` 或 `?token=<token>` 查询参数（token 在 Options → Web 模式 打开时一次性生成）。
+所有 `/api/*` 端点都要求 `Authorization: Bearer <token>`，包括健康检查。每次开启生成新令牌，浏览器在当前标签页存入 `sessionStorage`。HTTP 明文传输，限可信网络。没有远程重置或迁移接口。
+
+## 账本与本机状态
+
+- `services/business/ledger.ts` 校验手动、截图和秘书草稿入账。转账用单行表达，`expenseAmount` 只计手续费。SQLite 负责关联约束、预算修订和操作记录。原生事务回调使用传入的 `tx`，提交后派发事件；Web 多行保存调用手机端专用事务。
+- `reconciliation.ts` 按账户推算期末，`insights.ts` 分析消费；两者使用相同的当月流水。没有资金账户的收支进入总报表，但不分摊到各个账户。
+- `services/assistant/` 负责本地意图、受限工具、模型适配和确认草稿。悬浮伙伴独立运行。每轮模型授权限制为 4 次请求、5 次工具调用，工具无任意 SQL 和直接写权限。
+- `services/database/backup.ts` 使用 `VACUUM INTO` 创建 SQLite 快照。恢复在暂存副本上验证和迁移，使用独立连接、事务和当前应用的触发器替换数据。AsyncStorage 的偏好、笔记、草稿、历史对话和 SecureStore 的密钥不在快照中。
 
 ### 构建产物
 
@@ -126,7 +134,7 @@ APK 内嵌的 Web 产物路径：`android/app/src/main/assets/web/`
 **位置：** `contexts/FinanceContext.tsx`
 
 **提供的状态：**
-- `transactions` - 交易列表
+- `transactions` - 首页最近 3 笔；整月请调用 `getTransactionsByMonth(year, month)`
 - `categories` - 分类列表
 - `budgets` - 预算列表
 - `accounts` - 账户列表

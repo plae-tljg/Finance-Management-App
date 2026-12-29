@@ -1,107 +1,87 @@
-import React, { memo, useState, useCallback, useEffect, useRef } from 'react';
-import { View, StyleSheet, TextInput } from 'react-native';
+import React from 'react';
+import { View, StyleSheet, TextInput, TouchableOpacity } from 'react-native';
 import { Text } from '@/components/base/Text';
+import type { previewBalance, BalanceDraft } from '@/components/accounts/balanceDraft';
 import type { Account } from '@/services/database/schemas/Account';
+import type { Reconciliation } from '@/services/business/reconciliation';
 import theme from '@/theme';
 
 interface BalanceInputRowProps {
   account: Account;
-  openingBalance: string;
-  closingBalance: string;
-  onOpeningChange: (value: string) => void;
-  onClosingChange: (value: string) => void;
+  saved: Reconciliation;
+  preview: ReturnType<typeof previewBalance>;
+  suggestion: number | null;
+  disabled: boolean;
+  onChange: (draft: BalanceDraft) => void;
+  onReview: () => void;
 }
 
-export const BalanceInputRow = memo(function BalanceInputRow({
-  account,
-  openingBalance,
-  closingBalance,
-  onOpeningChange,
-  onClosingChange,
+function money(value: number | null, signed = false) {
+  if (value == null) return '待确认';
+  return `${signed && value > 0 ? '+' : ''}¥${value.toFixed(2)}`;
+}
+
+export function BalanceInputRow({
+  account, saved, preview, suggestion, disabled, onChange, onReview,
 }: BalanceInputRowProps) {
-  const [displayOpening, setDisplayOpening] = useState(openingBalance);
-  const [displayClosing, setDisplayClosing] = useState(closingBalance);
-
-  const openingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const closingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-
-  // The last value this row pushed up to the parent. When the incoming prop
-  // differs from it, the change came from outside (e.g. "carry over from last
-  // month"), so the local display state has to follow.
-  const lastPushedOpening = useRef(openingBalance);
-  const lastPushedClosing = useRef(closingBalance);
-
-  useEffect(() => {
-    if (openingBalance !== lastPushedOpening.current) {
-      lastPushedOpening.current = openingBalance;
-      setDisplayOpening(openingBalance);
-    }
-  }, [openingBalance]);
-
-  useEffect(() => {
-    if (closingBalance !== lastPushedClosing.current) {
-      lastPushedClosing.current = closingBalance;
-      setDisplayClosing(closingBalance);
-    }
-  }, [closingBalance]);
-
-  const handleOpeningChange = useCallback((text: string) => {
-    const cleaned = text.replace(/[^0-9.-]/g, '');
-    setDisplayOpening(cleaned);
-
-    if (openingTimeoutRef.current) {
-      clearTimeout(openingTimeoutRef.current);
-    }
-    openingTimeoutRef.current = setTimeout(() => {
-      lastPushedOpening.current = cleaned;
-      onOpeningChange(cleaned);
-    }, 300);
-  }, [onOpeningChange]);
-
-  const handleClosingChange = useCallback((text: string) => {
-    const cleaned = text.replace(/[^0-9.-]/g, '');
-    setDisplayClosing(cleaned);
-
-    if (closingTimeoutRef.current) {
-      clearTimeout(closingTimeoutRef.current);
-    }
-    closingTimeoutRef.current = setTimeout(() => {
-      lastPushedClosing.current = cleaned;
-      onClosingChange(cleaned);
-    }, 300);
-  }, [onClosingChange]);
+  const { openingText, closingText, dirty, invalid, expected, difference, edit } = preview;
+  const hasDifference = difference != null && difference !== 0;
+  const field = (key: keyof BalanceDraft, label: string, text: string) => (
+    <View style={styles.field}>
+      <Text style={styles.label}>
+        {label} · {edit[key] !== undefined ? '未保存' : saved[key] == null ? '待确认' : '已确认'}
+      </Text>
+      <TextInput
+        style={styles.input}
+        accessibilityLabel={`${account.name}${label}余额`}
+        keyboardType="numeric"
+        value={text}
+        editable={!disabled}
+        onChangeText={value => onChange({ [key]: value })}
+        placeholder="留空待确认"
+        placeholderTextColor={theme.colors.textTertiary}
+      />
+    </View>
+  );
 
   return (
     <View style={styles.card}>
-      <View style={styles.header}>
-        <Text style={styles.icon}>{account.icon}</Text>
-        <Text style={styles.name}>{account.name}</Text>
+      <View style={styles.row}>
+        <Text style={styles.name}>{account.icon} {account.name}</Text>
+        <Text style={styles.label}>{dirty ? '对账预览' : '月度对账'}</Text>
       </View>
-
-      <View style={styles.inputGroup}>
-        <Text style={styles.label}>期初余额</Text>
-        <TextInput
-          style={styles.input}
-          keyboardType="numeric"
-          value={displayOpening}
-          onChangeText={handleOpeningChange}
-          placeholderTextColor={theme.colors.textTertiary}
-        />
+      <View style={styles.row}>
+        {field('opening', '期初', openingText)}
+        {field('closing', '期末', closingText)}
       </View>
-
-      <View style={styles.inputGroup}>
-        <Text style={styles.label}>期末余额</Text>
-        <TextInput
-          style={styles.input}
-          keyboardType="numeric"
-          value={displayClosing}
-          onChangeText={handleClosingChange}
-          placeholderTextColor={theme.colors.textTertiary}
-        />
+      {saved.opening == null && !openingText && suggestion != null && (
+        <TouchableOpacity disabled={disabled} onPress={() => onChange({ opening: String(suggestion) })}>
+          <Text style={styles.link}>用上月已确认期末 {money(suggestion)} 填入期初</Text>
+        </TouchableOpacity>
+      )}
+      {invalid && <Text style={styles.warning}>请输入有效金额，最多保留两位小数。</Text>}
+      <View style={styles.row}>
+        <Text style={styles.label}>本月净变动</Text>
+        <Text>{money(saved.change, true)}</Text>
       </View>
+      <View style={styles.row}>
+        <Text style={styles.label}>预计期末</Text>
+        <Text>{money(expected)}</Text>
+      </View>
+      <View style={styles.row}>
+        <Text style={styles.label}>差额（实际 − 预计）</Text>
+        <Text style={hasDifference && styles.warning}>
+          {difference === 0 ? '账目相符' : money(difference, true)}
+        </Text>
+      </View>
+      {hasDifference && (
+        <TouchableOpacity onPress={onReview} disabled={disabled}>
+          <Text style={styles.link}>核对本月交易、转账和手续费 ›</Text>
+        </TouchableOpacity>
+      )}
     </View>
   );
-});
+}
 
 const styles = StyleSheet.create({
   card: {
@@ -109,32 +89,23 @@ const styles = StyleSheet.create({
     borderRadius: theme.borderRadius.lg,
     padding: theme.spacing.lg,
     marginBottom: theme.spacing.md,
+    gap: theme.spacing.sm,
   },
-  header: {
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: theme.spacing.md,
-    paddingBottom: theme.spacing.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.borderLight,
-  },
-  icon: {
-    fontSize: theme.fontSize.xl,
-    marginRight: theme.spacing.sm,
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
+    flexWrap: 'wrap',
   },
   name: {
+    flexShrink: 1,
     fontSize: theme.fontSize.lg,
     fontWeight: theme.fontWeight.semibold,
     color: theme.colors.text,
   },
-  inputGroup: {
-    marginBottom: theme.spacing.md,
-  },
-  label: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.textSecondary,
-    marginBottom: theme.spacing.xs,
-  },
+  field: { flex: 1, minWidth: 115, gap: theme.spacing.xs },
+  label: { fontSize: theme.fontSize.sm, color: theme.colors.textSecondary },
   input: {
     borderWidth: 1,
     borderColor: theme.colors.border,
@@ -144,4 +115,6 @@ const styles = StyleSheet.create({
     color: theme.colors.text,
     backgroundColor: theme.colors.surfaceDark,
   },
+  link: { color: theme.colors.primaryDark, fontSize: theme.fontSize.sm, paddingVertical: theme.spacing.xs },
+  warning: { color: theme.colors.danger, fontSize: theme.fontSize.sm },
 });

@@ -1,71 +1,76 @@
-import React, { memo, useCallback, useEffect, useState } from 'react';
-import { View, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
+import React, { memo } from 'react';
+import { View, StyleSheet, TouchableOpacity } from 'react-native';
 import { Text } from '@/components/base/Text';
-import { useAccountService } from '@/services/business/AccountService';
-import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
 import { LoadingView } from '@/components/base/LoadingView';
 import type { Account } from '@/services/database/schemas/Account';
 import theme from '@/theme';
 
 interface AccountSelectorProps {
+  accounts: Account[] | null;
+  error: boolean;
+  onRetry: () => void;
   selectedId: number | null;
   onSelect: (id: number | null) => void;
+  label?: string;
+  excludeId?: number | null;
+  allowUnknown?: boolean;
 }
 
-export const AccountSelector = memo(function AccountSelector({ selectedId, onSelect }: AccountSelectorProps) {
-  const { isReady, databaseService } = useDatabaseSetup();
-  const [accounts, setAccounts] = useState<Account[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-
-  useEffect(() => {
-    const loadAccounts = async () => {
-      if (!databaseService || !isReady) return;
-      const accountService = useAccountService(databaseService);
-      const data = await accountService.getAccounts();
-      setAccounts(data);
-      setIsLoading(false);
-    };
-    loadAccounts();
-  }, [databaseService, isReady]);
-
-  const handleSelect = useCallback((id: number) => {
-    onSelect(selectedId === id ? null : id);
-  }, [selectedId, onSelect]);
-
-  if (isLoading) {
+export const AccountSelector = memo(function AccountSelector({
+  accounts, error, onRetry, selectedId, onSelect, label = '资金账户', excludeId, allowUnknown = true,
+}: AccountSelectorProps) {
+  if (!accounts) {
     return <LoadingView message="加载账户..." />;
   }
+  const choices = accounts.filter(a => a.id !== excludeId && ((a.isActive ?? true) || a.id === selectedId));
+  const count = choices.length + Number(allowUnknown);
+  const width = count <= 4 ? styles.even : styles.extra;
 
   return (
     <View style={styles.container}>
-      <Text style={styles.label}>账户</Text>
+      <Text style={styles.label}>{label}</Text>
+      {error && <TouchableOpacity onPress={onRetry}>
+        <Text variant="caption">账户加载失败，点击重试</Text>
+      </TouchableOpacity>}
+      {!error && !allowUnknown && excludeId === undefined && accounts.length < 2 &&
+        <Text variant="caption">转账需要至少两个账户，请先在账户管理中添加。</Text>}
+      {selectedId != null && !accounts.some(a => a.id === selectedId) &&
+        <Text variant="caption">当前账户 #{selectedId} 不在列表中，请核对。</Text>}
       <View style={styles.selector}>
-        {accounts.map((account) => (
+        {choices.map((account) => (
           <TouchableOpacity
             key={account.id}
+            accessibilityRole="button"
+            accessibilityState={{ selected: selectedId === account.id }}
             style={[
-              styles.accountButton,
+              styles.accountButton, width,
               selectedId === account.id && styles.activeAccountButton,
-              { borderColor: selectedId === account.id ? account.color : theme.colors.border }
             ]}
-            onPress={() => handleSelect(account.id)}
+            onPress={() => onSelect(account.id)}
           >
-            <Text style={styles.accountIcon}>{account.icon}</Text>
             <Text style={[
               styles.accountName,
-              selectedId === account.id && { color: account.color }
+              selectedId === account.id && styles.activeLabel,
             ]}>
               {account.name}
             </Text>
           </TouchableOpacity>
         ))}
+        {allowUnknown && (
+          <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: selectedId == null }}
+            onPress={() => onSelect(null)}
+            style={[styles.accountButton, width, selectedId == null && styles.activeAccountButton]}>
+            <Text style={[styles.accountName, selectedId == null && styles.activeLabel]}>未知账户</Text>
+          </TouchableOpacity>
+        )}
       </View>
+      {allowUnknown && selectedId === null && <Text variant="caption">计入收支，不影响账户余额。</Text>}
     </View>
   );
 });
 
 const styles = StyleSheet.create({
-  container: {},
+  container: { gap: theme.spacing.xs },
   label: {
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.medium,
@@ -75,26 +80,28 @@ const styles = StyleSheet.create({
   selector: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: theme.spacing.sm,
+    gap: 6,
   },
+  even: { flex: 1, minWidth: 0 },
+  extra: { flexBasis: '23%', flexGrow: 1 },
   accountButton: {
-    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 44,
     paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
+    paddingHorizontal: 2,
     borderRadius: theme.borderRadius.md,
-    backgroundColor: theme.colors.surfaceDark,
-    borderWidth: 2,
-    borderColor: theme.colors.border,
+    backgroundColor: '#F0F3F8',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
   activeAccountButton: {
-    backgroundColor: theme.colors.surface,
+    backgroundColor: '#E5F1FF',
+    borderColor: theme.colors.primary,
   },
-  accountIcon: {
-    fontSize: 18,
-    marginRight: theme.spacing.xs,
-  },
+  activeLabel: { color: theme.colors.primaryDark, fontWeight: '600' },
   accountName: {
+    textAlign: 'center',
     fontSize: theme.fontSize.sm,
     color: theme.colors.text,
   },

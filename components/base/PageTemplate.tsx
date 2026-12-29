@@ -74,9 +74,9 @@ export function PageTemplate({
   const handleBack = () => {
     if (onBack) {
       onBack();
-    } else {
+    } else if (router.canGoBack()) {
       router.back();
-    }
+    } else router.replace('/');
   };
 
   const hasVirtualList = containsVirtualizedList(children);
@@ -88,6 +88,7 @@ export function PageTemplate({
   ) : shouldScroll ? (
     <ScrollView
       style={styles.scrollView}
+      keyboardShouldPersistTaps="handled"
       contentContainerStyle={styles.scrollContent}
       showsVerticalScrollIndicator={false}
     >

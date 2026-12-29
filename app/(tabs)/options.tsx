@@ -1,141 +1,27 @@
 import React from 'react';
-import { View, StyleSheet, TouchableOpacity } from 'react-native';
-import { Text } from '@/components/base/Text';
-import { Card } from '@/components/base/Card';
+import { Platform } from 'react-native';
+import type { Href } from 'expo-router';
 import { PageTemplate } from '@/components/base/PageTemplate';
-import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
-import theme from '@/theme';
-
-interface MenuItem {
-  id: string;
-  title: string;
-  description: string;
-  icon: keyof typeof Ionicons.glyphMap;
-  route: string;
-  iconColor?: string;
-}
-
-const MENU_ITEMS: MenuItem[] = [
-  {
-    id: 'web-mode',
-    title: 'Web 模式',
-    description: '在浏览器中访问和编辑此设备的财务数据',
-    icon: 'globe',
-    route: '/settings/web-mode',
-  },
-  {
-    id: 'budget-defaults',
-    title: '预算默认设置',
-    description: '设置每月预算默认值',
-    icon: 'calculator',
-    route: '/budget/defaults',
-  },
-  {
-    id: 'accounts',
-    title: '账户管理',
-    description: '管理银行账户和现金',
-    icon: 'wallet',
-    route: '/accounts',
-  },
-  {
-    id: 'goals',
-    title: '目标管理',
-    description: '管理储蓄和理财目标',
-    icon: 'flag',
-    route: '/goals',
-  },
-  {
-    id: 'categories',
-    title: '分类管理',
-    description: '管理收入支出分类',
-    icon: 'pricetag',
-    route: '/categories',
-  },
-  {
-    id: 'reports',
-    title: '财务报表',
-    description: '查看现金流和年度总结',
-    icon: 'analytics',
-    route: '/reports',
-  },
-  {
-    id: 'settings',
-    title: '设置',
-    description: '数据库导出、调试工具等',
-    icon: 'settings',
-    route: '/settings',
-  },
-];
+import { MenuSection } from '@/components/settings/MenuSection';
 
 export default function OptionsPage() {
-  const handlePress = (route: string) => {
-    router.push(route as any);
-  };
-
   return (
     <PageTemplate title="选项" showBack={false}>
-      <View style={styles.menuContainer}>
-        {MENU_ITEMS.map((item) => (
-          <TouchableOpacity
-            key={item.id}
-            onPress={() => handlePress(item.route)}
-            activeOpacity={0.7}
-          >
-            <Card style={styles.menuCard}>
-              <View style={styles.menuIconContainer}>
-                <Ionicons
-                  name={item.icon}
-                  size={28}
-                  color={theme.colors.primary}
-                />
-              </View>
-              <View style={styles.menuInfo}>
-                <Text style={styles.menuTitle}>{item.title}</Text>
-                <Text style={styles.menuDescription}>{item.description}</Text>
-              </View>
-              <Ionicons
-                name="chevron-forward"
-                size={20}
-                color={theme.colors.textTertiary}
-              />
-            </Card>
-          </TouchableOpacity>
-        ))}
-      </View>
+      <MenuSection title="记账工具" links={[
+        { title: '财务秘书', icon: 'chatbubbles-outline', href: '/assistant' as Href, note: '查询收支、分析消费、起草交易' },
+        { title: '记账偏好', icon: 'options-outline', href: '/settings/preferences' as Href, note: '默认账户、支付方式、商户规则与提醒' },
+        { title: '鲸鱼伙伴', icon: 'fish-outline', href: '/settings/companion' as Href },
+      ]} />
+      <MenuSection title="账本管理" links={[
+        { title: '账户管理', icon: 'wallet-outline', href: '/accounts' },
+        { title: '分类管理', icon: 'pricetag-outline', href: '/categories' },
+        { title: '预算默认设置', icon: 'calculator-outline', href: '/budget/defaults' },
+        { title: '目标管理', icon: 'flag-outline', href: '/goals' },
+      ]} />
+      <MenuSection title="应用" links={[
+        { title: '设置', icon: 'settings-outline', href: '/settings',
+          note: Platform.OS === 'web' ? 'AI 服务' : 'Web 模式、AI 服务、备份与 SQL 终端' },
+      ]} />
     </PageTemplate>
   );
 }
-
-const styles = StyleSheet.create({
-  menuContainer: {
-    padding: theme.spacing.lg,
-    gap: theme.spacing.md,
-  },
-  menuCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  menuIconContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: theme.colors.primaryLight + '20',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: theme.spacing.md,
-  },
-  menuInfo: {
-    flex: 1,
-  },
-  menuTitle: {
-    fontSize: theme.fontSize.md,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.text,
-    marginBottom: theme.spacing.xs,
-  },
-  menuDescription: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.textSecondary,
-  },
-});

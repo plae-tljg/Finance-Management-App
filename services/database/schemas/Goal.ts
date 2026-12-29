@@ -76,13 +76,8 @@ export const GoalQueries = {
 
   COUNT_ALL: 'SELECT COUNT(*) as count FROM goals',
 
-  UPDATE_PROGRESS: 'UPDATE goals SET currentAmount = ?, isCompleted = CASE WHEN currentAmount >= targetAmount THEN 1 ELSE 0 END, updatedAt = CURRENT_TIMESTAMP WHERE id = ?',
-
   generateUpdateQuery: (fields: string[]): string => {
-    const setClause = fields.map(field => {
-      const dbField = field.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`);
-      return `${dbField} = ?`;
-    }).join(', ');
+    const setClause = fields.map(field => `${field} = ?`).join(', ');
     return `UPDATE goals SET ${setClause}, updatedAt = CURRENT_TIMESTAMP WHERE id = ?`;
   },
 };

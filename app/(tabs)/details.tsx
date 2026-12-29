@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
 import { View, StyleSheet, TouchableOpacity } from 'react-native';
 import { Text } from '@/components/base/Text';
-import { Card } from '@/components/base/Card';
 import { PageTemplate } from '@/components/base/PageTemplate';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { MonthYearPicker } from '@/components/common/ui/MonthYearPicker';
 import { MonthPrepChecklist } from '@/components/finance/common/MonthPrepChecklist';
 import theme from '@/theme';
@@ -12,15 +11,12 @@ import theme from '@/theme';
 export default function DetailsScreen() {
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [showDatePicker, setShowDatePicker] = useState(false);
+  const year = currentMonth.getFullYear();
+  const month = currentMonth.getMonth() + 1;
+  const params = `year=${year}&month=${month}`;
 
   const changeMonth = (offset: number) => {
-    const newDate = new Date(currentMonth);
-    newDate.setMonth(newDate.getMonth() + offset);
-    setCurrentMonth(newDate);
-  };
-
-  const openDatePicker = () => {
-    setShowDatePicker(true);
+    setCurrentMonth(prev => new Date(prev.getFullYear(), prev.getMonth() + offset, 1));
   };
 
   const closeDatePicker = () => {
@@ -35,7 +31,7 @@ export default function DetailsScreen() {
 
   return (
     <PageTemplate
-      title={`${currentMonth.getFullYear()}年${currentMonth.getMonth() + 1}月详情`}
+      title={`${year}年${month}月详情`}
       showBack={false}
       leftAccessory={
         <TouchableOpacity onPress={() => changeMonth(-1)}>
@@ -49,9 +45,13 @@ export default function DetailsScreen() {
       }
     >
       <View style={styles.buttonContainer}>
+        <TouchableOpacity style={styles.button} onPress={() => setShowDatePicker(true)}>
+          <Ionicons name="calendar-outline" size={22} color={theme.colors.primary} />
+          <Text style={styles.buttonText}>选择月份</Text>
+        </TouchableOpacity>
         <TouchableOpacity
           style={styles.button}
-          onPress={() => router.push(`/reports?year=${currentMonth.getFullYear()}&month=${currentMonth.getMonth() + 1}`)}
+          onPress={() => router.push(`/reports?${params}`)}
         >
           <Ionicons name="stats-chart" size={22} color={theme.colors.primary} />
           <Text style={styles.buttonText}>月度概览</Text>
@@ -59,7 +59,15 @@ export default function DetailsScreen() {
 
         <TouchableOpacity
           style={styles.button}
-          onPress={() => router.push(`/transaction?year=${currentMonth.getFullYear()}&month=${currentMonth.getMonth() + 1}`)}
+          onPress={() => router.push(`/reports/review?${params}` as Href)}
+        >
+          <Ionicons name="journal-outline" size={22} color={theme.colors.primary} />
+          <Text style={styles.buttonText}>月末复盘与下月计划</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.button}
+          onPress={() => router.push(`/transaction?${params}`)}
         >
           <Ionicons name="cash-outline" size={22} color={theme.colors.primary} />
           <Text style={styles.buttonText}>交易记录</Text>
@@ -67,7 +75,7 @@ export default function DetailsScreen() {
 
         <TouchableOpacity
           style={styles.button}
-          onPress={() => router.push(`/budget?year=${currentMonth.getFullYear()}&month=${currentMonth.getMonth() + 1}`)}
+          onPress={() => router.push(`/budget?${params}`)}
         >
           <Ionicons name="wallet-outline" size={22} color={theme.colors.primary} />
           <Text style={styles.buttonText}>预算管理</Text>
@@ -75,35 +83,31 @@ export default function DetailsScreen() {
 
         <TouchableOpacity
           style={styles.button}
-          onPress={() => router.push(`/accounts/monthly-balances?year=${currentMonth.getFullYear()}&month=${currentMonth.getMonth() + 1}`)}
+          onPress={() => router.push(`/accounts/monthly-balances?${params}`)}
         >
           <Ionicons name="calculator-outline" size={22} color={theme.colors.primary} />
-          <Text style={styles.buttonText}>银行余额</Text>
+          <Text style={styles.buttonText}>账户余额与对账</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.button} onPress={() => router.push(`/inbox?${params}` as Href)}>
+          <Ionicons name="file-tray-outline" size={22} color={theme.colors.primary} />
+          <Text style={styles.buttonText}>待处理事项</Text>
         </TouchableOpacity>
       </View>
 
       <MonthPrepChecklist
-        year={currentMonth.getFullYear()}
-        month={currentMonth.getMonth() + 1}
-        onPressBudgets={() =>
-          router.push(
-            `/budget?year=${currentMonth.getFullYear()}&month=${currentMonth.getMonth() + 1}`,
-          )
-        }
-        onPressBalances={() =>
-          router.push(
-            `/accounts/monthly-balances?year=${currentMonth.getFullYear()}&month=${currentMonth.getMonth() + 1}`,
-          )
-        }
+        year={year}
+        month={month}
+        onPressBudgets={() => router.push(`/budget?${params}`)}
+        onPressBalances={() => router.push(`/accounts/monthly-balances?${params}`)}
       />
 
-      <MonthYearPicker
+      {showDatePicker && <MonthYearPicker
         visible={showDatePicker}
         onClose={closeDatePicker}
         onSelect={selectDate}
-        currentYear={currentMonth.getFullYear()}
-        currentMonth={currentMonth.getMonth() + 1}
-      />
+        currentYear={year}
+        currentMonth={month}
+      />}
     </PageTemplate>
   );
 }
@@ -111,7 +115,7 @@ export default function DetailsScreen() {
 const styles = StyleSheet.create({
   buttonContainer: {
     gap: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.lg,
+    marginTop: theme.spacing.xs,
   },
   button: {
     flexDirection: 'row',
@@ -122,7 +126,8 @@ const styles = StyleSheet.create({
     gap: theme.spacing.md,
   },
   buttonText: {
+    flexShrink: 1,
     fontSize: theme.fontSize.lg,
     color: theme.colors.text,
   },
-}); 
+});

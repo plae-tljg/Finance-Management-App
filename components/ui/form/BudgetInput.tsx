@@ -1,201 +1,70 @@
-import React, { memo, useCallback, useEffect, useState, useMemo } from 'react';
-import { View, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
-import { Text } from '@/components/base/Text';
-import { useBudgetService } from '@/services/business/BudgetService';
-import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
-import { LoadingView } from '@/components/base/LoadingView';
-import type { Budget } from '@/services/database/schemas/Budget';
+import React, { memo } from 'react';
+import { View, StyleSheet, TouchableOpacity } from 'react-native';
 import { router } from 'expo-router';
+import { Text } from '@/components/base/Text';
+import type { Budget } from '@/services/database/schemas/Budget';
 import theme from '@/theme';
 
 interface BudgetInputProps {
-  categoryId: number | null;
+  budgets: Budget[];
   selectedId: number | null;
-  onSelect: (budget: { id: number; name: string } | null) => void;
-  date?: Date;
+  onSelect: (id: number | null) => void;
+  date: Date;
+  loading: boolean;
+  error: boolean;
+  onRetry: () => void;
 }
 
 export const BudgetInput = memo(function BudgetInput({
-  categoryId,
-  selectedId,
-  onSelect,
-  date
+  budgets, selectedId, onSelect, date, loading, error, onRetry,
 }: BudgetInputProps) {
-  const { isReady, databaseService } = useDatabaseSetup();
-  const [budgets, setBudgets] = useState<Budget[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-
-  const budgetService = useMemo(() => {
-    if (!databaseService) return null;
-    return useBudgetService(databaseService);
-  }, [databaseService]);
-
-  useEffect(() => {
-    const loadBudgets = async () => {
-      if (!budgetService || !categoryId) {
-        setBudgets([]);
-        setIsLoading(false);
-        return;
-      }
-
-      try {
-        let data;
-        if (date) {
-          const year = date.getFullYear();
-          const month = date.getMonth() + 1;
-          data = await budgetService.getBudgetsByCategoryAndMonth(categoryId, year, month);
-        } else {
-          data = await budgetService.getBudgetsByCategory(categoryId);
-        }
-        setBudgets(data);
-      } catch (err) {
-        console.error('加载预算失败:', err);
-        setBudgets([]);
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    loadBudgets();
-  }, [budgetService, categoryId, date]);
-
-  const handleSelect = useCallback((budget: Budget) => {
-    onSelect(selectedId === budget.id ? null : budget);
-  }, [selectedId, onSelect]);
-
-  if (!categoryId) {
-    return null;
-  }
-
-  if (isLoading) {
-    return <LoadingView message="加载预算..." />;
-  }
-
-  if (budgets.length === 0) {
-    return (
-      <View style={styles.container}>
-        <Text style={styles.label}>预算</Text>
-        <View style={styles.noBudgetBox}>
-          <Text style={styles.noBudget}>该类别本月还没有预算</Text>
-          <Text style={styles.noBudgetHint}>
-            保存这笔记录前，需要先为该类别创建一个本月预算。
-          </Text>
-          <TouchableOpacity
-            style={styles.noBudgetLink}
-            onPress={() => router.push('/budget')}
-          >
-            <Text style={styles.noBudgetLinkText}>去预算管理创建</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    );
-  }
-
+  const missing = selectedId != null && !budgets.some(b => b.id === selectedId);
   return (
     <View style={styles.container}>
-      <Text style={styles.label}>预算</Text>
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.contentContainer}
-        keyboardShouldPersistTaps="handled"
-      >
-        <View style={styles.grid}>
-          {budgets.map((budget) => (
-            <TouchableOpacity
-              key={budget.id}
-              style={[
-                styles.budgetItem,
-                selectedId === budget.id && styles.selectedBudget
-              ]}
-              onPress={() => handleSelect(budget)}
-            >
-              <Text style={[
-                styles.budgetName,
-                selectedId === budget.id && styles.selectedBudgetName
-              ]}>
-                {budget.name}
-              </Text>
-              <Text style={[
-                styles.budgetAmount,
-                selectedId === budget.id && styles.selectedBudgetAmount
-              ]}>
-                ¥{budget.amount.toFixed(2)}
-              </Text>
+      <Text variant="caption">预算（可选）</Text>
+      <View style={styles.grid}>
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: selectedId === null }}
+          style={[styles.item, selectedId === null && styles.selected]} onPress={() => onSelect(null)}>
+          <Text style={[styles.label, selectedId === null && styles.selectedText]}>不关联预算</Text>
+        </TouchableOpacity>
+        {budgets.map(budget => (
+          <TouchableOpacity key={budget.id} accessibilityRole="button"
+            accessibilityState={{ selected: selectedId === budget.id }}
+            style={[styles.item, selectedId === budget.id && styles.selected]}
+            onPress={() => onSelect(selectedId === budget.id ? null : budget.id)}>
+            <Text style={[styles.label, selectedId === budget.id && styles.selectedText]}>
+              {budget.name} · ¥{budget.amount.toFixed(2)}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+      {loading ? <Text variant="caption">加载预算中…</Text> : (
+        <>
+          {missing && <Text variant="caption">保留原预算 #{selectedId}，可选择取消关联。</Text>}
+          {error ? (
+            <TouchableOpacity onPress={onRetry}>
+              <Text style={styles.link}>加载预算失败，点击重试</Text>
             </TouchableOpacity>
-          ))}
-        </View>
-      </ScrollView>
+          ) : budgets.length === 0 && (
+            <>
+              <Text variant="caption">该月份没有匹配的预算，可直接保存。</Text>
+              <TouchableOpacity onPress={() => router.push(`/budget?year=${date.getFullYear()}&month=${date.getMonth() + 1}`)}>
+                <Text style={styles.link}>去预算管理创建</Text>
+              </TouchableOpacity>
+            </>
+          )}
+        </>
+      )}
     </View>
   );
 });
 
 const styles = StyleSheet.create({
-  container: {},
-  label: {
-    fontSize: theme.fontSize.sm,
-    fontWeight: theme.fontWeight.medium,
-    color: theme.colors.textSecondary,
-    marginBottom: theme.spacing.sm,
-  },
-  scrollView: {
-    maxHeight: 100,
-  },
-  contentContainer: {
-    padding: 4,
-  },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-  },
-  budgetItem: {
-    padding: 8,
-    backgroundColor: theme.colors.white,
-    borderRadius: 6,
-    width: '49%',
-    marginBottom: 6,
-  },
-  selectedBudget: {
-    backgroundColor: theme.colors.primary,
-  },
-  budgetName: {
-    fontSize: 14,
-    color: theme.colors.text,
-    marginBottom: 4,
-  },
-  selectedBudgetName: {
-    color: theme.colors.white,
-  },
-  budgetAmount: {
-    fontSize: 12,
-    color: theme.colors.textSecondary,
-  },
-  selectedBudgetAmount: {
-    color: theme.colors.white,
-  },
-  noBudget: {
-    fontSize: theme.fontSize.sm,
-    fontWeight: theme.fontWeight.medium,
-    color: theme.colors.textSecondary,
-  },
-  noBudgetBox: {
-    backgroundColor: theme.colors.surfaceDark,
-    borderRadius: theme.borderRadius.sm,
-    padding: theme.spacing.md,
-  },
-  noBudgetHint: {
-    fontSize: theme.fontSize.xs,
-    color: theme.colors.textTertiary,
-    marginTop: theme.spacing.xs,
-    lineHeight: 16,
-  },
-  noBudgetLink: {
-    marginTop: theme.spacing.sm,
-    alignSelf: 'flex-start',
-  },
-  noBudgetLinkText: {
-    fontSize: theme.fontSize.sm,
-    fontWeight: theme.fontWeight.medium,
-    color: theme.colors.primary,
-  },
+  container: { gap: theme.spacing.sm },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm },
+  item: { padding: theme.spacing.sm, borderRadius: theme.borderRadius.sm, backgroundColor: theme.colors.surfaceDark },
+  selected: { backgroundColor: theme.colors.primary },
+  label: { fontSize: theme.fontSize.sm, color: theme.colors.text },
+  selectedText: { color: theme.colors.white },
+  link: { fontSize: theme.fontSize.sm, color: theme.colors.primaryDark, paddingVertical: theme.spacing.xs },
 });

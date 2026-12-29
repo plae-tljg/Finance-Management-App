@@ -3,13 +3,27 @@ export interface Transaction {
   name: string;
   description: string | null;
   amount: number;
-  categoryId: number;
-  budgetId: number;
-  accountId: number;
+  categoryId: number | null;
+  budgetId: number | null;
+  accountId: number | null;
+  toAccountId?: number | null;
+  paymentMethod?: string | null;
+  fee?: number;
+  source?: string;
+  externalId?: string | null;
+  batchId?: string | null;
   date: string;
-  type: 'income' | 'expense';
+  type: 'income' | 'expense' | 'transfer';
   createdAt: string;
   updatedAt: string;
+}
+
+export const PAYMENT_METHODS = ['微信支付', '支付宝', '现金', '银行卡', '其他'] as const;
+
+// A transfer is one indivisible event. The principal changes account ownership
+// within the ledger; only its fee counts toward consumption.
+export function expenseAmount(t: Transaction): number {
+  return t.type === 'expense' ? t.amount : t.type === 'transfer' ? t.fee ?? 0 : 0;
 }
 
 // 可选：添加一些示例交易数据用于测试
@@ -29,9 +43,9 @@ export const SAMPLE_TRANSACTIONS: Omit<Transaction, 'id'>[] = [
 ];
 
 export const TransactionFields = {
-  UPDATABLE: ['name', 'description', 'amount', 'categoryId', 'budgetId', 'accountId', 'date', 'type'] as const,
-  REQUIRED: ['name', 'amount', 'categoryId', 'budgetId', 'accountId', 'date', 'type'] as const,
-  OPTIONAL: ['description'] as const
+  UPDATABLE: ['name', 'description', 'amount', 'categoryId', 'budgetId', 'accountId', 'date', 'type', 'toAccountId', 'fee', 'paymentMethod'] as const,
+  REQUIRED: ['name', 'amount', 'date', 'type'] as const,
+  OPTIONAL: ['description', 'categoryId', 'budgetId', 'accountId', 'toAccountId', 'fee', 'paymentMethod'] as const
 } as const;
 
 export type UpdatableFields = typeof TransactionFields.UPDATABLE[number];
@@ -44,13 +58,23 @@ export const TransactionQueries = {
       name TEXT NOT NULL,
       description TEXT,
       amount REAL NOT NULL,
-      categoryId INTEGER NOT NULL,
-      budgetId INTEGER NOT NULL,
-      accountId INTEGER NOT NULL DEFAULT 1,
+      categoryId INTEGER,
+      budgetId INTEGER,
+      accountId INTEGER,
+      toAccountId INTEGER,
+      fee REAL NOT NULL DEFAULT 0 CHECK(fee >= 0),
+      paymentMethod TEXT,
+      source TEXT NOT NULL DEFAULT 'manual',
+      externalId TEXT UNIQUE,
+      batchId TEXT,
       date DATETIME NOT NULL,
-      type TEXT NOT NULL CHECK(type IN ('income', 'expense')),
+      type TEXT NOT NULL CHECK(type IN ('income', 'expense', 'transfer')),
       createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
       updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+      CHECK ((type = 'transfer' AND accountId IS NOT NULL AND toAccountId IS NOT NULL
+              AND accountId <> toAccountId AND categoryId IS NULL AND budgetId IS NULL)
+          OR (type <> 'transfer' AND toAccountId IS NULL AND fee = 0 AND categoryId IS NOT NULL)),
+      FOREIGN KEY (toAccountId) REFERENCES accounts(id),
       FOREIGN KEY (categoryId) REFERENCES categories(id),
       FOREIGN KEY (budgetId) REFERENCES budgets(id),
       FOREIGN KEY (accountId) REFERENCES accounts(id)
@@ -74,29 +98,15 @@ export const TransactionQueries = {
       budgetId,
       accountId,
       date,
-      type
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `,
-  
-  UPDATE: `
-    UPDATE transactions
-    SET name = COALESCE(?, name),
-        description = COALESCE(?, description),
-        amount = COALESCE(?, amount),
-        categoryId = COALESCE(?, categoryId),
-        budgetId = COALESCE(?, budgetId),
-        accountId = COALESCE(?, accountId),
-        date = COALESCE(?, date),
-        type = COALESCE(?, type),
-        updatedAt = CURRENT_TIMESTAMP
-    WHERE id = ?
+      type, toAccountId, fee, paymentMethod, source, externalId, batchId
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `,
   
   DELETE: 'DELETE FROM transactions WHERE id = ?',
   
   FIND_BY_ID: 'SELECT * FROM transactions WHERE id = ?',
   
-  FIND_ALL: 'SELECT * FROM transactions ORDER BY date DESC',
+  FIND_ALL: 'SELECT * FROM transactions ORDER BY date DESC, id DESC',
   
   FIND_BY_CATEGORY_ID: 'SELECT * FROM transactions WHERE categoryId = ? ORDER BY date DESC',
   
@@ -132,20 +142,20 @@ export const TransactionQueries = {
   `,
 
   GET_TOTAL_BY_TYPE: `
-    SELECT COALESCE(SUM(amount), 0) as total
+    SELECT COALESCE(SUM(CASE WHEN type = 'transfer' THEN fee ELSE amount END), 0) as total
     FROM transactions
-    WHERE type = ?
+    WHERE type = ? OR (type = 'transfer' AND ? = 'expense')
   `,
 
   GET_SUMMARY_BY_CATEGORY: `
     SELECT 
       t.categoryId,
       c.name as categoryName,
-      COALESCE(SUM(t.amount), 0) as total,
+      COALESCE(SUM(CASE WHEN t.type = 'transfer' THEN t.fee ELSE t.amount END), 0) as total,
       COUNT(*) as count
     FROM transactions t
     LEFT JOIN categories c ON t.categoryId = c.id
-    WHERE t.date BETWEEN ? AND ?
+    WHERE t.date BETWEEN ? AND ? AND (t.type <> 'transfer' OR t.fee > 0)
     GROUP BY t.categoryId, c.name
     ORDER BY total DESC
   `,
@@ -167,9 +177,9 @@ export const TransactionQueries = {
   `,
 
   GET_TOTAL_BY_ACCOUNT: `
-    SELECT COALESCE(SUM(amount), 0) as total
+    SELECT COALESCE(SUM(CASE WHEN type = 'transfer' THEN fee ELSE amount END), 0) as total
     FROM transactions
-    WHERE accountId = ? AND type = ?
+    WHERE accountId = ? AND (type = ? OR (type = 'transfer' AND ? = 'expense'))
   `,
 
   GET_SUMMARY_BY_ACCOUNT: `
@@ -179,7 +189,7 @@ export const TransactionQueries = {
       a.icon as accountIcon,
       a.color as accountColor,
       COALESCE(SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE 0 END), 0) as totalIncome,
-      COALESCE(SUM(CASE WHEN t.type = 'expense' THEN t.amount ELSE 0 END), 0) as totalExpense,
+      COALESCE(SUM(CASE WHEN t.type = 'expense' THEN t.amount ELSE t.fee END), 0) as totalExpense,
       COUNT(*) as transactionCount
     FROM transactions t
     LEFT JOIN accounts a ON t.accountId = a.id
@@ -187,14 +197,11 @@ export const TransactionQueries = {
     GROUP BY t.accountId, a.name, a.icon, a.color
   `,
 
-  FIND_BY_ACCOUNT_ID: 'SELECT * FROM transactions WHERE accountId = ? ORDER BY date DESC',
+  FIND_BY_ACCOUNT_ID: 'SELECT * FROM transactions WHERE accountId = ? OR toAccountId = ? ORDER BY date DESC',
 
-  generateUpdateQuery: (fields: string[]): string => {
-    const setClause = fields.map(field => {
-      const dbField = field.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`);
-      return `${dbField} = ?`;
-    }).join(', ');
+  generateUpdateQuery: (fields: UpdatableFields[]): string => {
+    const setClause = fields.map(field => `${field} = ?`).join(', ');
     
     return `UPDATE transactions SET ${setClause}, updatedAt = CURRENT_TIMESTAMP WHERE id = ?`;
   }
-} as const; 
+} as const;

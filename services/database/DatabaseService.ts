@@ -1,13 +1,16 @@
 // Type-only import — erased at compile time so Metro does not pull
 // `expo-sqlite` into the web bundle (which has no native module bridge).
-import type { SQLiteDatabase, SQLiteRunResult } from 'expo-sqlite';
-import { QueryExecutor, DatabaseQueryResult } from './types';
+import type { SQLiteDatabase } from 'expo-sqlite';
+import { QueryExecutor, DatabaseQueryResult, BalanceEdit, DefaultEdit } from './types';
 
 export type DatabaseEvent = 'transaction_updated' | 'budget_updated' | 'category_updated';
 
 // Public surface that both the native DatabaseService and the web WebDatabase
 // implement. Business code uses this type so the same code runs on both.
 export interface DatabaseServiceType extends QueryExecutor {
+  // A REST client must submit the entire operation to the SQLite owner.
+  saveBalanceEdits?(year: number, month: number, edits: BalanceEdit[]): Promise<void>;
+  saveMonthlyDefaults?(changes: DefaultEdit[]): Promise<void>;
   initialize(db?: any): void;
   on(event: DatabaseEvent, callback: () => void): () => void;
   tableExists(tableName: string): Promise<boolean>;
@@ -29,6 +32,15 @@ class DatabaseService implements QueryExecutor {
   private database: SQLiteDatabase | null = null;
   private eventListeners: Map<DatabaseEvent, Set<() => void>> = new Map();
   private isResetting = false;
+  // The native handle is shared. Keep unrelated writes out of a form's
+  // transaction, including while its callback awaits a read.
+  private pending = Promise.resolve();
+
+  private enqueue<T>(work: () => Promise<T>) {
+    const result = this.pending.then(work);
+    this.pending = result.then(() => undefined, () => undefined);
+    return result;
+  }
 
   private constructor() {}
 
@@ -43,9 +55,19 @@ class DatabaseService implements QueryExecutor {
     this.database = db;
   }
 
-  async executeQuery<T>(
-    query: string, 
-    params: any[] = []
+  public getConnection(): SQLiteDatabase {
+    if (!this.database) throw new Error('数据库未初始化');
+    return this.database;
+  }
+
+  executeQuery<T>(query: string, params: any[] = []) {
+    return this.enqueue(() => this.run<T>(query, params, event => this.emit(event)));
+  }
+
+  private async run<T>(
+    query: string,
+    params: any[],
+    notify: (event: DatabaseEvent) => void,
   ): Promise<DatabaseQueryResult<T>> {
     if (!this.database) {
       throw new Error('数据库未初始化');
@@ -55,12 +77,12 @@ class DatabaseService implements QueryExecutor {
       if (!query.trim().toUpperCase().startsWith('SELECT')) {
         const result = await this.database.runAsync(query, params);
         
-        if (query.includes('transactions')) {
-          this.emit('transaction_updated');
+        if (/^\s*(INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM)\s+transactions\b/i.test(query)) {
+          notify('transaction_updated');
         } else if (query.includes('budgets')) {
-          this.emit('budget_updated');
+          notify('budget_updated');
         } else if (query.includes('categories')) {
-          this.emit('category_updated');
+          notify('category_updated');
         }
         
         return {
@@ -98,7 +120,9 @@ class DatabaseService implements QueryExecutor {
   }
 
   private emit(event: DatabaseEvent): void {
-    this.eventListeners.get(event)?.forEach(callback => callback());
+    this.eventListeners.get(event)?.forEach(callback => {
+      try { callback(); } catch { console.warn('账本已保存，刷新界面失败'); }
+    });
   }
 
   async executeTransaction<T>(
@@ -108,19 +132,16 @@ class DatabaseService implements QueryExecutor {
       throw new Error('数据库未初始化');
     }
 
-    try {
+    return this.transaction(async tx => {
       const results: T[] = [];
       
       for (const { query, params = [] } of queries) {
-        const result = await this.executeQuery<T>(query, params);
+        const result = await tx.executeQuery<T>(query, params);
         results.push(result as T);
       }
       
       return results;
-    } catch (error) {
-      console.error('事务执行失败:', error);
-      throw error;
-    }
+    });
   }
 
   async executeBatch<T>(
@@ -217,24 +238,30 @@ class DatabaseService implements QueryExecutor {
   }
 
   async transaction<T>(callback: (tx: QueryExecutor) => Promise<T>): Promise<T> {
-    if (!this.database) {
-      throw new Error('数据库未初始化');
-    }
-
-    try {
-      await this.database.execAsync('BEGIN TRANSACTION');
-      const result = await callback(this);
-      await this.database.execAsync('COMMIT');
+    return this.enqueue(async () => {
+      const db = this.getConnection();
+      const events = new Set<DatabaseEvent>();
+      const tx: QueryExecutor = {
+        executeQuery: <R>(sql: string, params: any[] = []) => this.run<R>(sql, params, event => events.add(event)),
+        transaction: async () => { throw new Error('不支持嵌套事务'); },
+      };
+      await db.execAsync('BEGIN IMMEDIATE');
+      let result: T;
+      try {
+        result = await callback(tx);
+        await db.execAsync('COMMIT');
+      } catch (error) {
+        await db.execAsync('ROLLBACK');
+        throw error;
+      }
+      events.forEach(event => this.emit(event));
       return result;
-    } catch (error) {
-      await this.database.execAsync('ROLLBACK');
-      throw error;
-    }
+    });
   }
 }
 
 // 导出单例实例
-export const databaseService: DatabaseServiceType = DatabaseService.getInstance() as unknown as DatabaseServiceType;
+export const databaseService: DatabaseServiceType & { getConnection(): SQLiteDatabase } = DatabaseService.getInstance();
 
 // 添加初始化方法
 export async function initializeDatabase(db: SQLiteDatabase) {

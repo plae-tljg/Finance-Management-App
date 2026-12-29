@@ -1,121 +1,102 @@
 # 财务管理助手
 
-一个简单易用的个人财务管理应用，帮助您追踪日常收支、管理预算和分类支出。
+一款本地优先的中文个人记账应用。通过手动记账和月末复盘，了解钱花在哪里、常用哪种支付方式，以及实际支出和预算相差多少。无需注册，不连接银行、微信或支付宝接口。
 
-## 关于本项目模板
+## 1.5.0 界面预览
 
-本项目是一个面向个人开发者的财务管理应用模板。你可以直接在此基础上进行二次开发，无需担心项目结构、DDD（领域驱动设计）分层或文件夹组织等问题。所有基础架构和目录结构都已为你设计好，方便你专注于实现自己的业务逻辑和界面需求，快速搭建属于你的财务管理工具。
-
-## 界面展示
-
-### 主页界面
 <table>
-<tr>
-<td><img src="assets/gui_img/homepage_new.jpg" width="280" alt="主页界面"></td>
-<td><img src="assets/gui_img/detail_page_new.jpg" width="280" alt="第二页1界面"></td>
-</tr>
+  <tr>
+    <th>首页 · 本周支出</th>
+    <th>添加 · 资金账户与支付方式</th>
+    <th>选项 · 记账工具与设置</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screens/home.png" width="260" alt="Web 模式首页，周支出折线图和最近三笔示例交易"></td>
+    <td><img src="docs/screens/entry.png" width="260" alt="Android 添加交易页，资金账户默认选中银行账户，支付方式单独选择"></td>
+    <td><img src="docs/screens/options.png" width="260" alt="Android 选项页，按记账工具、账本管理和应用分组"></td>
+  </tr>
 </table>
 
-### 调试界面和数据库管理
-<table>
-<tr>
-<td><img src="assets/gui_img/debug.jpg" width="250" alt="调试界面"></td>
-<td><img src="assets/gui_img/sql1.jpg" width="250" alt="数据库管理"></td>
-<td><img src="assets/gui_img/sql2.jpg" width="250" alt="数据库查询"></td>
-</tr>
-</table>
+首页使用示例账本，右侧两图来自 Android。可在[图文指南](docs/USER_GUIDE.md)中查看月末复盘、财务秘书和手写 SQL 的用法。
 
-## 主要功能
+## 从一笔消费开始
 
-### 1. 交易管理
-- 记录日常收入和支出
-- 支持按日期、金额、分类筛选交易记录
-- 查看交易历史记录和统计
+1. 在「添加」记一笔午餐 ¥35，分类选「餐饮」。如果用微信从银行卡扣款，资金账户选「银行账户」，支付方式选「微信支付」。选「未知账户」也会计入支出，预算可以稍后关联。
+2. 手动记账优先选中银行账户。在「选项 → 记账偏好」可指定其他默认账户、支付方式、商户分类规则和每月提醒。提醒显示在「待处理事项」，不会自动入账。
+3. 在「详情 → 账户余额与对账」手填期初和期末。银行账户默认参与，其他账户可在「账户管理」开启。上月已确认的期末可作为本月期初建议。空白表示未确认，填写 `0` 表示确认余额为零。
+4. 例如，银行期初 ¥1,000，支付午餐 ¥35，又取现 ¥500、手续费 ¥2。取现只记一笔从银行到现金的转账。预计银行期末 ¥463，现金增加 ¥500，本月支出合计 ¥37。差额等于实际期末减预计期末。修改交易只会更新推算结果。
+5. 打开「详情 → 月末复盘与下月计划」，查看消费和支付习惯，记录感受、目标，确认下月预算。预算调整后仍可查看原额与修改历史。
 
-### 2. 预算管理
-- 设置月度预算
-- 按分类设置预算限额
-- 实时监控预算使用情况
-- 预算超支提醒
+## 小鲸与财务秘书
 
-### 3. 分类管理
-- 自定义收入和支出分类
-- 灵活调整分类结构
-- 支持分类图标和颜色设置
+<img src="docs/companion-preview.png" width="240" alt="鲸娘服务生与消息气泡：我在呢～陪你看看账？">
 
-### 4. 数据可视化
-- 周度支出趋势图表
-- 分类支出占比分析
-- 预算执行情况图表
+在首页或详情页，**轻点小鲸**就能问「本月的钱花在哪了？」或输入「午餐 28，地铁 4」。选择「本地发送」即可离线使用，交易草稿逐笔确认后才会入账。
 
-### 5. 数据安全
-- 本地数据存储
-- 数据备份和恢复
-- 隐私保护  
+拖动小鲸可以让它在屏幕边缘停靠。按住半秒后松开进入伙伴设置，也可以从「选项 → 鲸鱼伙伴」切换角色、开启免打扰或减少动画。
 
-### 6. Web 模式（局域网访问）
+<details>
+<summary>彩蛋：按住小鲸 1.5 秒，先别松手……</summary>
 
-应用内置一个轻量级 HTTP 服务器（基于 [NanoHTTPD](https://github.com/NanoHttpd/nanohttpd)）。打开后，手机会在 LAN 上托管完整的 Web 版应用，任何同 Wi-Fi 下的浏览器都能扫码或输入 URL 访问、实时编辑数据，无需切换应用或安装 Termux。
+小鲸跳到舞台中央，四位老朋友依次蹦出来，轮流领舞，最后一起跳回去。开启「减少动画」时会显示静态合影。
+
+<img src="docs/screens/dance.gif" width="480" alt="小鲸舞团集合，四位伙伴在鲸娘两侧跳舞">
+</details>
+
+「选项 → 设置 → AI 服务」可分别配置对话和视觉模型，支持 DeepSeek、MiniMax 和自定义 HTTPS 接口。请核对服务商的工具调用、图片输入权限和收费政策。「添加 → 图片导入」可核对截图草稿、疑似重复和预算匹配。导入中断后可继续处理剩余草稿。「待处理事项 → 操作记录」可撤销完整且未经修改的截图批次。
+
+## Web 模式（局域网访问）
+
+Android 手机可以通过内置 HTTP 服务器在局域网中共享账本。电脑浏览器打开本次会话链接，就能录入、筛选和复盘。备份恢复和手写 SQL 只在原生应用中开放。
 
 **怎么用：**
-- 设置 → **Web 模式** → 打开开关
-- 手机会显示一个 URL（含 PIN，例如 `http://192.168.x.x:8080/?token=1234`）和二维码
-- 任何同 Wi-Fi 的浏览器扫码或输入 URL 即可访问
-- 浏览器里所有改动通过 REST API 写入本机 SQLite，原生应用自动同步刷新
-- 关闭开关后服务立即停止；切到后台超过 5 分钟也会自动停止以省电，回到前台自动重启
+- 选项 → 设置 → **Web 模式** → 打开开关
+- 手机显示本次会话的完整网址（例如 `http://192.168.1.10:8080/#token=<随机令牌>`）和二维码。通过同一可信网络的浏览器打开。
+- 关闭开关后本次链接失效。进入后台约五分钟后应用会尝试停止服务，系统暂停计时器时可能延迟。再次共享需要手动开启。
 
 **架构：**
 - 原生侧：Kotlin 的 `FinanceHttpServer`（`android/.../webserver/`）从 APK 内嵌的 `assets/web/` 提供 Expo Web 打包产物，并暴露 `/api/*` REST 端点代理到同一个 SQLite 文件
-- Web 侧：`WebDatabase`（`services/database/web/WebDatabase.ts`）拦截 SQL 调用，转成对原生 HTTP 服务的 REST 请求；`useDatabaseSetup.web.ts` 启动时从 URL 的 `?token=` 拿到 PIN 并设为 Bearer 头
-- 两者共享同一份 `FinanceManager.db` —— 浏览器写的，原生立刻能看见；原生写的，浏览器刷新就能看见
+- Web 侧：`WebDatabase` 将查询映射为 REST 请求。浏览器读取 `#token=`，存入 `sessionStorage`，清除地址栏片段，使用 `Authorization: Bearer` 请求 API。
+- 两端共享 `FinanceManager.db`。跨设备编辑后请重新打开页面或刷新，避免同时编辑同一记录。
 
-**安全：** PIN 每次开关都重新生成，不广播；服务只在本机 0.0.0.0 监听，不出公网。
-
-**开发构建小贴士：** 修改了 Web 模式相关代码后，需要重新导出 Web bundle 并嵌入到 APK 中（gradle 不会自动做这步）：
-
-```bash
-bash scripts/build-web.sh   # git-bash / Linux / Mac
-# 或 PowerShell：
-#   Remove-Item dist -Recurse -Force
-#   npx expo export --platform web
-#   Remove-Item android\app\src\main\assets\web -Recurse -Force
-#   Copy-Item dist android\app\src\main\assets\web -Recurse -Force
-```
-
-然后再 `npm run android` 重新打 APK。详见 [`docs/DEBUG.md`](docs/DEBUG.md) 的「When do I need to rebuild the web bundle?」一节。
-
-完整使用说明与故障排查见 [`docs/DEBUG.md`](docs/DEBUG.md)。
+**安全：** HTTP 未加密，服务监听所有网络接口。持有链接的人可以读写账本。仅在可信网络和可信浏览器上使用，用完请主动关闭共享。
 
 ## 使用指南
 
 ### 添加交易
 1. 点击底部导航栏的"+"按钮
-2. 选择交易类型（收入/支出）
-3. 输入金额和选择分类
+2. 选择交易类型（收入/支出/转账）
+3. 输入金额和分类；转账改选不同的转出、转入账户，可填写手续费
 4. 添加备注（可选）
 5. 点击保存
 
+### 查看和修改历史交易
+1. 在「详情」中点击「选择月份」，确认年月后打开「交易记录」。
+2. 点「全部类别」选择类别，可继续选择账户、支付方式或搜索名称、备注。笔数、收支合计和 CSV 导出范围随筛选结果更新。
+3. 点击交易行编辑，保存后返回原列表。若修改后的交易不再符合筛选条件，可点「重置」或切换到新的月份查看。
+
 ### 设置预算
-1. 进入"设置"页面
+1. 进入「详情」，确认月份
 2. 选择"预算管理"
 3. 点击"添加预算"
 4. 设置预算金额和分类
 5. 点击保存
 
 ### 管理分类
-1. 进入"设置"页面
+1. 进入「选项」
 2. 选择"分类管理"
 3. 点击"添加分类"
 4. 设置名称、类型和图标
 5. 点击保存
 
-## 隐私说明
-- 所有数据仅存储在您的设备本地
-- 不会收集任何个人信息
-- 不会上传任何数据到服务器
+## 备份与隐私
 
-## 支持
-Mentally Support
+- 手机「选项 → 设置 → 高级工具 → SQL 终端」可手动输入 `SELECT`、`WITH` 查询和 `PRAGMA table_info(表名)`，最多显示 100 行。`INSERT`、`UPDATE`、`DELETE`、`REPLACE` 每次确认后直接修改本机账本，建议先导出备份。Web 模式和财务秘书无此权限。
+- **直接覆盖安装，勿卸载或清除应用数据。** 首次打开时自动检查版本、为旧账本创建并校验「升级前备份」，再升级到 v6。无需执行 SQL 或重新导入。以后启动会跳过已完成的迁移。若空间不足，请释放空间后重试。建议另存一份外部备份。
+- 迁移保留已有交易、时间、账户关联和月度余额。历史月度数值（含零）视为已确认；旧预算以升级时金额为原额；未知支付方式不做推断。
+- 「选项 → 设置 → 数据库备份与恢复」可导出、恢复或启用每日首次启动备份，保留 3、7 或 14 份。恢复会替换整个账本，需先关闭 Web 模式；应用会检查副本并保留恢复前的本机快照。导出文件未加密，卸载会清除本机备份，请另存安全副本。
+- SQLite 备份包含交易、预算、账户、余额及操作记录等账本数据。偏好、复盘笔记、对话和未入账草稿保存在当前设备或浏览器，独立于账本，不随备份恢复。共用浏览器请注意清理站点数据。
+- 原生密钥使用 SecureStore，浏览器密钥只在当前页面内存中保存。每轮「询问模型」需确认，可能发送输入、最近 6 条对话文本和所需的账本工具结果。图片识别另行确认，发送所选截图和分类信息；请先遮挡敏感内容。浏览器调用外部服务还取决于服务商的跨域策略。
 
 ## 开发者提示
 
@@ -123,20 +104,10 @@ Mentally Support
 
 ### Web 模式构建
 
-Web 模式需要在 Android APK 中捆绑 Expo 的 Web 构建产物。推荐流程：
+Windows 下运行脚本会重新导出 Expo Web 资源、嵌入 APK 并构建 Android 版本：
 
 ```powershell
-# 1. 生成 web bundle
-npx expo export --platform web --output-dir dist
-
-# 2. 复制到 APK 资产目录
-Remove-Item android\app\src\main\assets\web -Recurse -Force
-Copy-Item dist android\app\src\main\assets\web -Recurse -Force
-
-# 3. 构建 debug 或 release APK
-npm run android
-# 或
-cd android ; .\gradlew.bat :app:assembleRelease
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build-release.ps1
 ```
 
 APK 中的 Kotlin HTTP 服务器（`webserver/FinanceHttpServer.kt`）会从 `assets/web/` 提供静态文件与 `/api/*` REST 端点。
@@ -150,8 +121,7 @@ APK 中的 Kotlin HTTP 服务器（`webserver/FinanceHttpServer.kt`）会从 `as
 - **看不到 Web 模式菜单**：确认运行的是 Android 原生构建（`expo run:android` 或 `eas build`），而非 Expo Go。
 - **开关打开后立即关闭**：检查 `MainApplication.kt` 中 `WebServerPackage` 是否注册。
 - **浏览器无法连接**：确认手机与目标设备在同一 Wi-Fi，且网络未隔离客户端（部分公共 Wi-Fi 启用 AP 隔离）。
-- **401 Unauthorized**：浏览器 URL 必须带 `?token=<PIN>`，从手机 Web 模式页面点链接或扫码。
-- **PIN 错误**：每次打开开关都会生成新的 PIN；浏览器中请使用最新的。
+- **401 Unauthorized**：用手机显示的最新完整链接或二维码重新打开，勿使用旧书签。
 - **数据不同步**：浏览器走的是 REST API，原生应用走 `expo-sqlite`，两者共享同一 SQLite 文件。若浏览器看不到最新数据，刷新浏览器即可。
 - **空白页 / `Cannot find native module 'ExpoSQLite'`**：`expo-sqlite` 漏到 web 包了。检查 `metro.config.js` 别名、平台相关文件分离。
 

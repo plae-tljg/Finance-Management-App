@@ -176,10 +176,8 @@ export const ReportsApi = {
     >('/api/reports/yearly-summary', { year }),
 };
 
-// ---------- Schema bootstrap / migrations ----------
+// ---------- Schema inspection (Expo owns migrations) ----------
 export const SchemaApi = {
   status: () =>
-    client().get<{ schemaVersion: number; tables: string[] }>('/api/schema/status'),
-  migrate: () =>
-    client().post<{ schemaVersion: number; migrated: boolean }>('/api/schema/migrate'),
+    client().get<{ schemaVersion: number; tables: Record<string, string[]> }>('/api/schema/status'),
 };

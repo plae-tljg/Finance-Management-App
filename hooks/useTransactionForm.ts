@@ -1,247 +1,256 @@
-import { useState, useCallback, useEffect } from 'react';
-import { Alert } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Platform } from 'react-native';
+import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
 import { useTransactionService } from '@/services/business/TransactionService';
 import { useBudgetService } from '@/services/business/BudgetService';
 import { useAccountService } from '@/services/business/AccountService';
-import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
-import type { Account } from '@/services/database/schemas/Account';
+import { useCategoryService } from '@/services/business/CategoryService';
+import { getPreferences } from '@/services/business/preferences';
+import { defaultFundingAccount, type Account } from '@/services/database/schemas/Account';
+import type { Budget } from '@/services/database/schemas/Budget';
+import type { Transaction } from '@/services/database/schemas/Transaction';
+import { parseTransactionDate, sameMonth } from '@/utils/transactionDate';
+import { budgetDate, budgetRange } from '@/utils/budgetDates';
 
 interface UseTransactionFormOptions {
   onSuccess?: () => void;
+  transaction?: Transaction;
+  reuse?: Transaction;
 }
 
-interface UseTransactionFormReturn {
-  type: 'income' | 'expense';
-  name: string;
-  amount: string;
-  selectedCategory: number | null;
-  selectedCategoryName: string;
-  selectedBudget: number | null;
-  selectedAccount: number | null;
-  description: string;
-  date: Date;
-  time: Date;
-  templateMode: boolean;
-  isLoading: boolean;
-  setType: (type: 'income' | 'expense') => void;
-  setName: (name: string) => void;
-  setAmount: (amount: string) => void;
-  setSelectedCategory: (id: number | null, name?: string) => void;
-  setSelectedBudget: (id: number | null) => void;
-  setSelectedAccount: (id: number | null) => void;
-  setDescription: (description: string) => void;
-  setDate: (date: Date) => void;
-  setTime: (time: Date) => void;
-  setTemplateMode: (mode: boolean) => void;
-  resetForm: () => void;
-  submit: () => Promise<boolean>;
+// Only send changed columns. In particular, retain imported local timestamps,
+// source metadata, and optional fields absent from older records.
+function changesFor(original: Transaction, values: Partial<Transaction>) {
+  const changes: Partial<Transaction> = {};
+  for (const field of Object.keys(values) as (keyof Transaction)[]) {
+    const oldValue = field === 'fee' ? original.fee ?? 0 : original[field] ?? null;
+    if (values[field] !== oldValue) Object.assign(changes, { [field]: values[field] });
+  }
+  return changes;
 }
 
-export function useTransactionForm(options: UseTransactionFormOptions = {}): UseTransactionFormReturn {
-  const { onSuccess } = options;
+export function useTransactionForm({ transaction, reuse, onSuccess }: UseTransactionFormOptions = {}) {
   const { isReady, databaseService } = useDatabaseSetup();
   const transactionService = useTransactionService(databaseService);
   const budgetService = useBudgetService(databaseService);
   const accountService = useAccountService(databaseService);
+  const categoryService = useCategoryService(databaseService);
+  const initial = transaction ?? reuse;
+  const useDefaults = !initial;
+  const [initialDate] = useState(() => transaction ? parseTransactionDate(transaction.date) : new Date());
+  const [type, setTypeState] = useState<Transaction['type']>(initial?.type ?? 'expense');
+  const [name, setName] = useState(initial?.name ?? '');
+  const [description, setDescription] = useState(initial?.description ?? '');
+  const [amount, setAmount] = useState(initial?.amount.toString() ?? '');
+  const [fee, setFee] = useState(initial?.fee?.toString() ?? '');
+  const [date, setDate] = useState(initialDate);
+  const [time, setTime] = useState(initialDate);
+  const [selectedCategory, setCategory] = useState(initial?.categoryId ?? null);
+  const [selectedCategoryName, setCategoryName] = useState('');
+  const [templateMode, setTemplate] = useState(false);
+  const [toAccountId, setToAccountId] = useState(initial?.toAccountId ?? null);
+  const [isLoading, setLoading] = useState(false);
+  const submitting = useRef(false);
 
-  const [type, setType] = useState<'income' | 'expense'>('expense');
-  const [name, setName] = useState('');
-  const [amount, setAmount] = useState('');
-  const [selectedCategory, setSelectedCategoryState] = useState<number | null>(null);
-  const [selectedCategoryName, setSelectedCategoryName] = useState('');
-  const [selectedBudget, setSelectedBudget] = useState<number | null>(null);
-  const [selectedAccount, setSelectedAccountState] = useState<number | null>(null);
-  const [description, setDescription] = useState('');
-  const [date, setDate] = useState(new Date());
-  const [time, setTime] = useState(new Date());
-  const [templateMode, setTemplateModeState] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  useEffect(() => {
-    const loadAccounts = async () => {
-      if (!accountService || !isReady) return;
-      const accounts = await accountService.getAccounts();
-      if (accounts.length > 0 && !selectedAccount) {
-        const bankAccount = accounts.find(a => a.type === 'bank');
-        setSelectedAccountState(bankAccount ? bankAccount.id : accounts[0].id);
-      }
-    };
-    loadAccounts();
-  }, [accountService, isReady, selectedAccount]);
-
-  useEffect(() => {
-    const loadBudgets = async () => {
-      if (!budgetService || !isReady || !selectedCategory) {
-        setSelectedBudget(null);
-        return;
-      }
-
-      try {
-        const year = date.getFullYear();
-        const month = date.getMonth() + 1;
-        const budgets = await budgetService.getBudgetsByCategoryAndMonth(
-          selectedCategory,
-          year,
-          month
-        );
-        if (budgets.length > 0) {
-          setSelectedBudget(budgets[0].id);
-        } else {
-          setSelectedBudget(null);
-        }
-      } catch (error) {
-        console.error('加载预算失败:', error);
-      }
-    };
-
-    loadBudgets();
-  }, [budgetService, isReady, selectedCategory, date]);
+  // undefined follows preferences; null is an explicit choice of “未知”.
+  const [account, setAccount] = useState(initial ? initial.accountId : undefined);
+  const [method, setMethod] = useState(initial ? initial.paymentMethod ?? null : undefined);
+  const [accounts, setAccounts] = useState<Account[] | null>(null);
+  const [accountError, setAccountError] = useState(false);
+  const [defaults, setDefaults] = useState<{ account: number | null; method: string | null }>({
+    account: null, method: null,
+  });
+  const selectedAccount = account === undefined ? defaults.account : account;
+  const paymentMethod = method === undefined ? defaults.method : method;
+  const [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => setRevision(value => value + 1), []);
 
   useEffect(() => {
-    if (templateMode && selectedCategoryName) {
-      setName(selectedCategoryName);
+    if (!isReady) return;
+    let active = true;
+    async function load() {
+      const [rows, prefs] = await Promise.all([
+        accountService.getAccounts(),
+        useDefaults ? getPreferences().catch(() => null) : null,
+      ]);
+      if (!active) return;
+      setAccounts(rows);
+      setAccountError(false);
+      if (prefs) {
+        const valid = defaultFundingAccount(rows, prefs.defaultAccountId);
+        setDefaults({ account: valid?.id ?? null, method: prefs.defaultPaymentMethod ?? null });
+      }
     }
-  }, [templateMode, selectedCategoryName]);
+    load().catch(() => {
+      if (!active) return;
+      setAccounts([]);
+      setAccountError(true);
+    });
+    return () => { active = false; };
+  }, [isReady, accountService, useDefaults, revision]);
 
-  const setSelectedCategory = useCallback((id: number | null, catName = '') => {
-    setSelectedCategoryState(id);
-    setSelectedCategoryName(catName);
-    setSelectedBudget(null);
-    if (templateMode && catName) {
-      setName(catName);
+  // Only a fresh entry auto-selects the first compatible budget. A copied
+  // budget must still cover the new date and account before it can be used.
+  const [budget, setBudget] = useState<number | null | undefined>(initial ? initial.budgetId : undefined);
+  const [choices, setChoices] = useState<Budget[] | null>(null);
+  const [budgetError, setBudgetError] = useState(false);
+  useEffect(() => {
+    if (!isReady || selectedCategory == null) return;
+    let active = true;
+    setChoices(null);
+    setBudgetError(false);
+    // Weekly and yearly budgets can extend beyond their starting month.
+    Promise.all([budgetService.getBudgetsByCategory(selectedCategory), categoryService.getCategoryById(selectedCategory)])
+      .then(([rows, category]) => {
+        if (!active) return;
+        setChoices(category?.type === type ? rows : []);
+        if (category) setCategoryName(category.name);
+      })
+      .catch(() => {
+        if (!active) return;
+        setBudgetError(true);
+        setChoices([]);
+      });
+    return () => { active = false; };
+  }, [isReady, budgetService, categoryService, selectedCategory, type, revision]);
+
+  const day = budgetDate(date);
+  const budgets = useMemo(() => choices?.filter(b => {
+    if (b.accountId != null && b.accountId !== selectedAccount) return false;
+    const { startDate, endDate } = budgetRange(b);
+    return day >= startDate && day <= endDate;
+  }) ?? [], [choices, day, selectedAccount]);
+  const unchangedBudget = transaction && transaction.accountId === selectedAccount &&
+    transaction.budgetId === budget && transaction.categoryId === selectedCategory &&
+    transaction.type === type && day === budgetDate(initialDate);
+  const pendingSameMonth = transaction && choices === null && sameMonth(date, initialDate) &&
+    transaction.accountId === selectedAccount && transaction.budgetId === budget;
+  const selectedBudget = budget === undefined ? budgets[0]?.id ?? null
+    : unchangedBudget || pendingSameMonth || budgets.some(b => b.id === budget) ? budget : null;
+
+  const setSelectedCategory = (id: number | null, label = '') => {
+    if (id !== selectedCategory) {
+      setBudget(initial ? null : undefined);
+      setChoices(null);
     }
-  }, [templateMode]);
-
-  const setSelectedAccount = useCallback((id: number | null) => {
-    setSelectedAccountState(id);
-  }, []);
-
-  const setTemplateMode = useCallback((mode: boolean) => {
-    if (!mode) {
-      setTemplateModeState(false);
+    setCategory(id);
+    setCategoryName(label);
+    if (templateMode) setName(label);
+  };
+  const setType = (value: Transaction['type']) => {
+    if (value === type) return;
+    setTypeState(value);
+    setBudget(null);
+    setChoices(null);
+    setCategory(null);
+    setCategoryName('');
+    if (templateMode) setName('');
+    if (value === 'transfer') {
+      setTemplate(false);
     } else {
-      setTemplateModeState(true);
-      setDescription('');
-      setName(selectedCategoryName || '');
+      setToAccountId(null);
+      setFee('');
     }
-  }, [selectedCategoryName]);
-
-  const resetForm = useCallback(() => {
-    setType('expense');
+  };
+  const setTemplateMode = (enabled: boolean) => {
+    setTemplate(enabled);
+    if (enabled) {
+      setName(selectedCategoryName);
+      setDescription('');
+    }
+  };
+  const resetForm = () => {
+    const now = new Date();
+    setTypeState('expense');
     setName('');
     setAmount('');
-    setSelectedCategoryState(null);
-    setSelectedCategoryName('');
-    setSelectedBudget(null);
+    setFee('');
     setDescription('');
-    setDate(new Date());
-    setTime(new Date());
-    setTemplateModeState(false);
-  }, []);
+    setCategory(null);
+    setCategoryName('');
+    setChoices(null);
+    setBudget(undefined);
+    setAccount(undefined);
+    setToAccountId(null);
+    setMethod(undefined);
+    setDate(now);
+    setTime(now);
+    setTemplate(false);
+  };
 
-  const submit = useCallback(async (): Promise<boolean> => {
-    if (!transactionService || !isReady) {
-      console.error('交易服务未初始化');
+  const transfer = type === 'transfer';
+  const submit = async (): Promise<boolean> => {
+    if (!isReady || submitting.current) return false;
+    const invalid = (message: string) => {
+      if (Platform.OS === 'web') window.alert(message);
+      else Alert.alert('无法保存', message);
       return false;
+    };
+    if (!transfer && !selectedCategory) return invalid('请选择类别');
+    if (transfer && (!selectedAccount || !toAccountId)) return invalid('请选择转出和转入账户');
+    if (transfer && selectedAccount === toAccountId) return invalid('转出和转入账户不能相同');
+    if (transfer && (!/^\d*\.?\d{0,2}$/.test(fee) || !Number.isFinite(Number(fee)))) {
+      return invalid('请输入有效手续费，最多两位小数');
+    }
+    if (!transfer && !name.trim()) return invalid('请输入交易名称');
+    if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) return invalid('请输入有效金额');
+    if (!transfer && budget !== null && !unchangedBudget && choices === null) {
+      return invalid('正在核对预算，请稍后保存');
+    }
+    if (budget != null && !unchangedBudget && budgetError) {
+      return invalid('预算加载失败，请重试或选择不关联预算');
     }
 
-    if (!selectedCategory) {
-      alert('请选择类别');
-      return false;
-    }
-
-    if (!name.trim()) {
-      alert('请输入交易名称');
-      return false;
-    }
-
-    if (!amount || isNaN(parseFloat(amount)) || parseFloat(amount) <= 0) {
-      alert('请输入有效金额');
-      return false;
-    }
-
-    if (!selectedBudget) {
-      // `transactions.budgetId` is NOT NULL, so a transaction can only be
-      // saved once it is attached to a budget. Failing here with a clear
-      // message beats letting the INSERT blow up with a raw SQLite
-      // constraint error.
-      Alert.alert('请选择预算', '该类别本月还没有预算，请先选择或创建一个预算。');
-      return false;
-    }
-
-    if (!selectedAccount) {
-      alert('请选择账户');
-      return false;
-    }
-
-    setIsSubmitting(true);
-
+    submitting.current = true;
+    setLoading(true);
     try {
-      const transactionDate = new Date(date);
-      transactionDate.setHours(
-        time.getHours(),
-        time.getMinutes(),
-        time.getSeconds()
-      );
-
-      const newTransaction = await transactionService.createTransaction({
-        name: name.trim(),
-        amount: parseFloat(amount),
-        categoryId: selectedCategory,
-        budgetId: selectedBudget,
-        accountId: selectedAccount!,
-        description: description.trim() || null,
-        date: transactionDate.toISOString(),
+      const timestamp = new Date(date);
+      timestamp.setHours(time.getHours(), time.getMinutes(), time.getSeconds(), time.getMilliseconds());
+      const values = {
+        name: transaction && name === transaction.name ? name : name.trim() || '转账',
+        description: transaction && description === (transaction.description ?? '')
+          ? transaction.description : description.trim() || null,
+        amount: Number(amount),
         type,
-      });
-
-      if (!newTransaction) {
-        throw new Error('创建交易失败');
+        categoryId: transfer ? null : selectedCategory,
+        budgetId: transfer ? null : selectedBudget,
+        accountId: selectedAccount,
+        toAccountId: transfer ? toAccountId : null,
+        paymentMethod,
+        fee: transfer ? Number(fee) : 0,
+        date: transaction && ((date === initialDate && time === initialDate) || timestamp.getTime() === initialDate.getTime())
+          ? transaction.date : timestamp.toISOString(),
+      };
+      if (transaction) {
+        const changes = changesFor(transaction, values);
+        if (Object.keys(changes).length && !await transactionService.updateTransaction(transaction.id, changes)) {
+          throw new Error('更新交易失败');
+        }
+      } else {
+        if (!await transactionService.createTransaction(values)) throw new Error('创建交易失败');
+        resetForm();
       }
-
-      if (accountService) {
-        const adjustment = type === 'income'
-          ? parseFloat(amount)
-          : -parseFloat(amount);
-        await accountService.adjustAccountBalance(selectedAccount!, adjustment);
-      }
-
-      resetForm();
-      onSuccess?.();
-      return true;
     } catch (error) {
-      console.error('创建交易失败:', error);
-      alert('创建交易失败，请重试');
-      return false;
+      console.error('保存交易失败:', error);
+      return invalid('保存交易失败，请重试');
     } finally {
-      setIsSubmitting(false);
+      submitting.current = false;
+      setLoading(false);
     }
-  }, [transactionService, accountService, isReady, selectedCategory, name, amount, selectedBudget, templateMode, selectedAccount, description, date, time, type, onSuccess, resetForm]);
+    onSuccess?.();
+    return true;
+  };
 
   return {
-    type,
-    name,
-    amount,
-    selectedCategory,
-    selectedCategoryName,
-    selectedBudget,
-    selectedAccount,
-    description,
-    date,
-    time,
-    templateMode,
-    isLoading: isSubmitting,
-    setType,
-    setName,
-    setAmount,
-    setSelectedCategory,
-    setSelectedBudget,
-    setSelectedAccount,
-    setDescription,
-    setDate,
-    setTime,
-    setTemplateMode,
-    resetForm,
-    submit,
+    type, name, amount, fee, description, date, time, templateMode, isLoading,
+    selectedCategory, selectedCategoryName, selectedBudget, selectedAccount, toAccountId, paymentMethod,
+    accounts, accountError, budgets, loadingBudgets: choices === null, budgetError, refresh,
+    setType, setName, setAmount, setFee, setDescription, setDate, setTime, setTemplateMode,
+    setSelectedCategory, setSelectedBudget: (id: number | null) => setBudget(id),
+    setSelectedAccount: (id: number | null) => {
+      setAccount(id);
+      if (id === toAccountId) setToAccountId(null);
+    },
+    setToAccountId, setPaymentMethod: setMethod, resetForm, submit,
   };
 }

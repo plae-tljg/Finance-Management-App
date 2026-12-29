@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { NativeModules, Platform } from 'react-native';
+import { isRestoreInProgress } from '@/services/database/backup';
 
 const { FinanceWebServer } = NativeModules;
 
 export interface WebServerStatus {
+  token?: string;
   running: boolean;
   port: number;
   ipAddress: string | null;
@@ -34,13 +36,11 @@ const initialStatus: WebServerStatus = {
  *
  * On web this is a no-op: the running state is always `false` and
  * `start`/`stop` do nothing, because the web build itself IS the client
- * (it talks to whatever native server it discovers via `?host=` query
- * parameter or window.location.host).
+ * (it talks to the server at the current origin).
  */
 export function useWebServer() {
   const [status, setStatus] = useState<WebServerStatus>(initialStatus);
   const [error, setError] = useState<Error | null>(null);
-  const startedRef = useRef(false);
 
   const refresh = useCallback(async () => {
     if (Platform.OS !== 'android' || NO_NATIVE_MODULE) return;
@@ -48,6 +48,7 @@ export function useWebServer() {
       const s: any = await FinanceWebServer.getStatus();
       setStatus({
         running: !!s?.running,
+        token: s?.token,
         port: s?.port ?? 8080,
         ipAddress: s?.ipAddress ?? null,
         baseUrl: s?.ipAddress ? `http://${s.ipAddress}:${s.port ?? 8080}` : null,
@@ -61,10 +62,6 @@ export function useWebServer() {
   useEffect(() => {
     if (Platform.OS !== 'android' || NO_NATIVE_MODULE) return;
     refresh();
-    let cancelled = false;
-    return () => {
-      cancelled = true;
-    };
   }, [refresh]);
 
   const fetchConnectionLog = useCallback(async (): Promise<ConnectionLogEntry[]> => {
@@ -83,22 +80,23 @@ export function useWebServer() {
     }
   }, []);
 
-  const start = useCallback(async (port = 8080, pin?: string): Promise<WebServerStatus> => {
+  const start = useCallback(async (port = 8080): Promise<WebServerStatus> => {
     if (Platform.OS !== 'android' || NO_NATIVE_MODULE) {
       throw new Error('WebServer module is only available on Android in this build');
     }
     setError(null);
     try {
-      const res = await FinanceWebServer.start(port, pin ?? null);
+      if (isRestoreInProgress()) throw new Error('恢复账本期间请保持 Web 模式关闭');
+      const res = await FinanceWebServer.start(port, null);
       const next: WebServerStatus = {
         running: !!res?.running,
+        token: res?.token,
         port: res?.port ?? port,
         ipAddress: res?.ipAddress ?? null,
         baseUrl: res?.baseUrl ?? null,
         activeConnections: 0,
       };
       setStatus(next);
-      startedRef.current = next.running;
       return next;
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
@@ -111,8 +109,7 @@ export function useWebServer() {
     if (Platform.OS !== 'android' || NO_NATIVE_MODULE) return;
     try {
       await FinanceWebServer.stop();
-      setStatus((prev) => ({ ...prev, running: false, activeConnections: 0 }));
-      startedRef.current = false;
+      setStatus(initialStatus);
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
       setError(err);

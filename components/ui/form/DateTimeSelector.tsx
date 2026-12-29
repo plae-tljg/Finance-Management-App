@@ -1,13 +1,10 @@
-import React, { memo, useState, useCallback, useEffect } from 'react';
+import React, { memo, useState, useCallback } from 'react';
 import { View, StyleSheet, TouchableOpacity, Platform, TextInput } from 'react-native';
 import { Text } from '@/components/base/Text';
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import theme from '@/theme';
 
 const pad = (n: number) => String(n).padStart(2, '0');
-
-const toLocalInputValue = (d: Date) =>
-  `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 interface DateTimeSelectorProps {
   date: Date;
@@ -47,7 +44,7 @@ export const DateTimeSelector = memo(function DateTimeSelector({
 
   if (isWeb) {
     const dateValue = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-    const timeValue = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const timeValue = `${pad(time.getHours())}:${pad(time.getMinutes())}`;
     const updateDate = (d: string) => {
       const [y, m, day] = d.split('-').map(Number);
       if (y && m && day) {
@@ -59,9 +56,9 @@ export const DateTimeSelector = memo(function DateTimeSelector({
     const updateTime = (t: string) => {
       const [h, mi] = t.split(':').map(Number);
       if (h !== undefined && mi !== undefined && !isNaN(h) && !isNaN(mi)) {
-        const next = new Date(date);
+        const next = new Date(time);
         next.setHours(h, mi, 0, 0);
-        onDateChange(next);
+        onTimeChange(next);
       }
     };
     return (
@@ -110,6 +107,7 @@ export const DateTimeSelector = memo(function DateTimeSelector({
         <DateTimePicker
           value={date}
           mode="date"
+          firstDayOfWeek={0}
           display={Platform.OS === 'ios' ? 'spinner' : 'default'}
           onChange={handleDateChange}
         />
@@ -143,7 +141,6 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.border,
     borderRadius: theme.borderRadius.sm,
     padding: theme.spacing.md,
-    marginLeft: theme.spacing.md,
   },
   timeButton: {
     marginLeft: theme.spacing.sm,

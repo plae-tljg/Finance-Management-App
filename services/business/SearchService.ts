@@ -1,4 +1,5 @@
 import { TransactionRepository } from '../database/repositories/TransactionRepository';
+import { expenseAmount } from '../database/schemas/Transaction';
 import { BudgetRepository } from '../database/repositories/BudgetRepository';
 import { CategoryRepository } from '../database/repositories/CategoryRepository';
 import { DatabaseServiceType } from '../database/DatabaseService';
@@ -57,7 +58,7 @@ export function createSearchService(databaseService: DatabaseServiceType) {
     }
 
     if (filter.categoryIds && filter.categoryIds.length > 0) {
-      transactions = transactions.filter(t => filter.categoryIds!.includes(t.categoryId));
+      transactions = transactions.filter(t => t.categoryId != null && filter.categoryIds!.includes(t.categoryId));
     }
 
     if (filter.type) {
@@ -81,7 +82,7 @@ export function createSearchService(databaseService: DatabaseServiceType) {
     }
 
     if (filter.budgetIds && filter.budgetIds.length > 0) {
-      transactions = transactions.filter(t => filter.budgetIds!.includes(t.budgetId));
+      transactions = transactions.filter(t => t.budgetId != null && filter.budgetIds!.includes(t.budgetId));
     }
 
     return transactions.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
@@ -119,10 +120,9 @@ export function createSearchService(databaseService: DatabaseServiceType) {
       : await transactionRepo.findAll();
 
     const income = transactions.filter(t => t.type === 'income');
-    const expense = transactions.filter(t => t.type === 'expense');
 
     const totalIncome = income.reduce((sum, t) => sum + t.amount, 0);
-    const totalExpense = expense.reduce((sum, t) => sum + t.amount, 0);
+    const totalExpense = transactions.reduce((sum, t) => sum + expenseAmount(t), 0);
     const transactionCount = transactions.length;
     const averageTransactionAmount = transactionCount > 0
       ? (totalIncome + totalExpense) / transactionCount
@@ -154,6 +154,7 @@ export function createSearchService(databaseService: DatabaseServiceType) {
     const categoryTotals = new Map<number, { total: number; count: number }>();
 
     for (const t of transactions) {
+      if (t.categoryId == null) continue;
       const existing = categoryTotals.get(t.categoryId) || { total: 0, count: 0 };
       categoryTotals.set(t.categoryId, {
         total: existing.total + t.amount,
@@ -203,7 +204,7 @@ export function createSearchService(databaseService: DatabaseServiceType) {
       );
 
       const income = transactions.filter(t => t.type === 'income').reduce((sum, t) => sum + t.amount, 0);
-      const expense = transactions.filter(t => t.type === 'expense').reduce((sum, t) => sum + t.amount, 0);
+      const expense = transactions.reduce((sum, t) => sum + expenseAmount(t), 0);
 
       trends.push({
         month: monthStr,

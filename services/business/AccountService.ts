@@ -34,14 +34,6 @@ function createAccountService(databaseService: DatabaseServiceType) {
     return await repository.delete(id);
   };
 
-  const updateAccountBalance = async (id: number, balance: number) => {
-    return await repository.updateBalance(id, balance);
-  };
-
-  const adjustAccountBalance = async (id: number, amount: number) => {
-    return await repository.adjustBalance(id, amount);
-  };
-
   return {
     getAccounts,
     getActiveAccounts,
@@ -50,8 +42,6 @@ function createAccountService(databaseService: DatabaseServiceType) {
     createAccount,
     updateAccount,
     deleteAccount,
-    updateAccountBalance,
-    adjustAccountBalance
   };
 }
 

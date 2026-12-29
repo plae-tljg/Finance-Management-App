@@ -5,7 +5,7 @@ import {
   TouchableOpacity,
   Modal,
   TextInput,
-  Alert,
+  Platform,
   ScrollView,
   ActivityIndicator,
 } from 'react-native';
@@ -20,6 +20,8 @@ import {
   updateProvider,
   deleteProvider,
   setDefaultProvider,
+  setImageProvider,
+  normalizeBaseUrl,
   generateId,
 } from '@/utils/aiStorage';
 import { testConnection } from '@/services/business/AIService';
@@ -29,8 +31,16 @@ const EMPTY_PROVIDER: Omit<AIProvider, 'id'> = {
   baseUrl: '',
   apiKey: '',
   modelName: '',
+  imageModelName: '',
+  isImageDefault: false,
   isDefault: false,
 };
+
+const PRESETS = [
+  { name: 'DeepSeek', baseUrl: 'https://api.deepseek.com', modelName: 'deepseek-flash', imageModelName: 'deepseek-flash' },
+  { name: 'MiniMax', baseUrl: 'https://api.minimax.io/v1', modelName: 'MiniMax-M4', imageModelName: 'MiniMax-M4' },
+  { name: '自定义', baseUrl: '', modelName: '', imageModelName: '' },
+];
 
 export function AIProviderList() {
   const [providers, setProviders] = useState<AIProvider[]>([]);
@@ -38,11 +48,26 @@ export function AIProviderList() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_PROVIDER);
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const [testResult, setTestResult] = useState<{ id: string; ok: boolean; message: string } | null>(null);
 
-  const loadProviders = useCallback(async () => {
-    const data = await getProviders();
-    setProviders(data);
+  const loadProviders = useCallback(async (action?: () => Promise<void>) => {
+    setError('');
+    setBusy(true);
+    setTestResult(null);
+    try {
+      await action?.();
+      setProviders(await getProviders());
+      setDeletingId(null);
+      setShowModal(false);
+      setForm(EMPTY_PROVIDER);
+    } catch {
+      setError('无法读取或保存配置，请检查设备安全存储后重试。旧版密钥可能尚未迁移。');
+    } finally {
+      setBusy(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -50,59 +75,46 @@ export function AIProviderList() {
   }, [loadProviders]);
 
   const openAdd = () => {
+    setError('');
     setEditingId(null);
     setForm(EMPTY_PROVIDER);
     setShowModal(true);
   };
 
   const openEdit = (provider: AIProvider) => {
+    setError('');
     setEditingId(provider.id);
     setForm({
       name: provider.name,
       baseUrl: provider.baseUrl,
-      apiKey: provider.apiKey,
+      apiKey: '',
       modelName: provider.modelName,
       isDefault: provider.isDefault,
+      imageModelName: provider.imageModelName ?? '',
+      isImageDefault: provider.isImageDefault,
     });
     setShowModal(true);
   };
 
   const handleSave = async () => {
-    if (!form.name.trim() || !form.baseUrl.trim() || !form.apiKey.trim() || !form.modelName.trim()) {
-      Alert.alert('错误', '请填写所有字段');
+    const original = providers.find(p => p.id === editingId);
+    const baseUrl = normalizeBaseUrl(form.baseUrl);
+    const apiKey = form.apiKey.trim() || (original?.baseUrl === baseUrl ? original.apiKey : '');
+    if (!baseUrl) {
+      setError('请使用 HTTPS 接口地址，不含用户名、密码、查询参数或片段。');
       return;
     }
-
-    if (editingId) {
-      await updateProvider(editingId, form);
-    } else {
-      await addProvider({
-        id: generateId(),
-        ...form,
-        isDefault: providers.length === 0, // first provider is default
-      });
+    if (!form.name.trim() || !apiKey || !form.modelName.trim()) {
+      setError('请填写名称、密钥和聊天模型。更换地址后需要重新输入密钥。');
+      return;
     }
-    setShowModal(false);
-    await loadProviders();
-  };
-
-  const handleDelete = (provider: AIProvider) => {
-    Alert.alert('确认删除', `确定要删除 ${provider.name} 吗？`, [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '删除',
-        style: 'destructive',
-        onPress: async () => {
-          await deleteProvider(provider.id);
-          await loadProviders();
-        },
-      },
-    ]);
-  };
-
-  const handleSetDefault = async (id: string) => {
-    await setDefaultProvider(id);
-    await loadProviders();
+    const provider = {
+      ...form, name: form.name.trim(), baseUrl, apiKey,
+      modelName: form.modelName.trim(), imageModelName: form.imageModelName?.trim(),
+    };
+    await loadProviders(() => editingId
+      ? updateProvider(editingId, provider)
+      : addProvider({ id: generateId(), ...provider, isDefault: providers.length === 0 }));
   };
 
   const handleTest = async (provider: AIProvider) => {
@@ -116,32 +128,37 @@ export function AIProviderList() {
   return (
     <Card style={styles.container}>
       <Text style={styles.title}>AI 服务商</Text>
+      <Text style={styles.providerDetail}>
+        {Platform.OS === 'web' ? '网页密钥仅在当前页面内存中使用，刷新后需重新输入。' : '密钥保存在设备安全存储中。'}
+        {'\n'}请仅使用可信接口。闪电按钮仅发送测试问候，无法验证图片能力。
+      </Text>
+      {!providers.some(p => p.isImageDefault) && <Text style={styles.hint}>尚未选择图片服务。填写视觉模型并点击「用于图片」。</Text>}
+      {!!error && !showModal && (
+        <TouchableOpacity onPress={() => loadProviders()}>
+          <Text style={styles.error}>{error} 点击重试</Text>
+        </TouchableOpacity>
+      )}
 
       {providers.map(provider => (
         <View key={provider.id}>
           <View style={styles.providerRow}>
-            <TouchableOpacity
-              style={styles.providerInfo}
-              onPress={() => handleSetDefault(provider.id)}
-            >
+            <View style={styles.providerInfo}>
               <View style={styles.providerHeader}>
                 <Text style={styles.providerName}>{provider.name}</Text>
-                {provider.isDefault && (
-                  <View style={styles.defaultBadge}>
-                    <Text style={styles.defaultBadgeText}>默认</Text>
-                  </View>
-                )}
               </View>
-              <Text style={styles.providerDetail}>模型: {provider.modelName}</Text>
-              <Text style={styles.providerDetail} numberOfLines={1}>
+              <Text style={styles.providerDetail}>聊天：{provider.modelName}</Text>
+              <Text style={styles.providerDetail}>图片：{provider.imageModelName || '未配置'}</Text>
+              <Text style={styles.providerDetail}>
                 {provider.baseUrl}
               </Text>
-            </TouchableOpacity>
+              {(!provider.apiKey || !provider.baseUrl) && <Text style={styles.error}>请编辑并补全接口与密钥</Text>}
+            </View>
             <View style={styles.providerActions}>
               <TouchableOpacity
                 onPress={() => handleTest(provider)}
                 style={styles.actionBtn}
-                disabled={testingId === provider.id}
+                accessibilityLabel="测试聊天连接"
+                disabled={busy || !!testingId || !provider.apiKey || !provider.baseUrl}
               >
                 {testingId === provider.id ? (
                   <ActivityIndicator size="small" color={theme.colors.primary} />
@@ -149,13 +166,34 @@ export function AIProviderList() {
                   <Ionicons name="flash" size={18} color={theme.colors.success} />
                 )}
               </TouchableOpacity>
-              <TouchableOpacity onPress={() => openEdit(provider)} style={styles.actionBtn}>
+              <TouchableOpacity disabled={busy} accessibilityLabel="编辑服务商" onPress={() => openEdit(provider)} style={styles.actionBtn}>
                 <Ionicons name="pencil" size={18} color={theme.colors.primary} />
               </TouchableOpacity>
-              <TouchableOpacity onPress={() => handleDelete(provider)} style={styles.actionBtn}>
+              <TouchableOpacity disabled={busy} accessibilityLabel="删除服务商" onPress={() => setDeletingId(provider.id)} style={styles.actionBtn}>
                 <Ionicons name="trash" size={18} color={theme.colors.danger} />
               </TouchableOpacity>
             </View>
+          </View>
+          <View style={styles.choices}>
+            {deletingId === provider.id ? (
+              <>
+                <TouchableOpacity disabled={busy} onPress={() => setDeletingId(null)}><Text>取消</Text></TouchableOpacity>
+                <TouchableOpacity disabled={busy} onPress={() => loadProviders(() => deleteProvider(provider.id))}>
+                  <Text style={styles.error}>确认删除服务商和密钥</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <>
+                <TouchableOpacity disabled={busy || provider.isDefault} onPress={() => loadProviders(() => setDefaultProvider(provider.id))}>
+                  <Text style={styles.addButtonText}>{provider.isDefault ? '✓ 默认聊天' : '用于聊天'}</Text>
+                </TouchableOpacity>
+                {!!provider.imageModelName && (
+                  <TouchableOpacity disabled={busy} onPress={() => loadProviders(() => setImageProvider(provider.isImageDefault ? null : provider.id))}>
+                    <Text style={styles.addButtonText}>{provider.isImageDefault ? '✓ 图片识别（点击停用）' : '用于图片'}</Text>
+                  </TouchableOpacity>
+                )}
+              </>
+            )}
           </View>
           {testResult && testResult.id === provider.id && (
             <View style={[styles.testResult, testResult.ok ? styles.testSuccess : styles.testFail]}>
@@ -172,18 +210,25 @@ export function AIProviderList() {
         </View>
       ))}
 
-      <TouchableOpacity style={styles.addButton} onPress={openAdd}>
+      <TouchableOpacity disabled={busy} style={styles.addButton} onPress={openAdd}>
         <Ionicons name="add-circle-outline" size={20} color={theme.colors.primary} />
         <Text style={styles.addButtonText}>添加服务商</Text>
       </TouchableOpacity>
 
-      <Modal visible={showModal} animationType="slide" transparent>
+      <Modal visible={showModal} animationType="slide" transparent onRequestClose={() => !busy && setShowModal(false)}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>
               {editingId ? '编辑服务商' : '添加服务商'}
             </Text>
-            <ScrollView>
+            <ScrollView keyboardShouldPersistTaps="handled">
+              {!editingId && <View style={styles.choices}>
+                {PRESETS.map(p => (
+                  <TouchableOpacity key={p.name} onPress={() => setForm({ ...EMPTY_PROVIDER, ...p })}>
+                    <Text style={styles.addButtonText}>{p.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>}
               <Text style={styles.inputLabel}>名称</Text>
               <TextInput
                 style={styles.input}
@@ -191,7 +236,7 @@ export function AIProviderList() {
                 onChangeText={t => setForm(f => ({ ...f, name: t }))}
                 placeholder="如：小米 MiMo"
               />
-              <Text style={styles.inputLabel}>Base URL</Text>
+              <Text style={styles.inputLabel}>OpenAI 兼容接口地址（Base URL）</Text>
               <TextInput
                 style={styles.input}
                 value={form.baseUrl}
@@ -204,11 +249,13 @@ export function AIProviderList() {
                 style={styles.input}
                 value={form.apiKey}
                 onChangeText={t => setForm(f => ({ ...f, apiKey: t }))}
-                placeholder="sk-..."
+                placeholder={editingId ? '地址不变时留空沿用现有密钥' : '输入 API 密钥'}
                 autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="off"
                 secureTextEntry
               />
-              <Text style={styles.inputLabel}>模型名称</Text>
+              <Text style={styles.inputLabel}>聊天模型</Text>
               <TextInput
                 style={styles.input}
                 value={form.modelName}
@@ -216,17 +263,28 @@ export function AIProviderList() {
                 placeholder="mimo-v2.5"
                 autoCapitalize="none"
               />
+              <Text style={styles.inputLabel}>视觉模型（可选，需支持 image_url）</Text>
+              <TextInput
+                style={styles.input}
+                value={form.imageModelName}
+                onChangeText={imageModelName => setForm(f => ({ ...f, imageModelName }))}
+                placeholder="仅聊天请留空"
+                autoCapitalize="none"
+              />
             </ScrollView>
+            {!!error && <Text style={styles.error}>{error}</Text>}
             <View style={styles.modalActions}>
               <TouchableOpacity
                 style={[styles.modalBtn, styles.cancelBtn]}
-                onPress={() => setShowModal(false)}
+                disabled={busy}
+                onPress={() => { setForm(EMPTY_PROVIDER); setShowModal(false); setError(''); }}
               >
                 <Text style={styles.cancelBtnText}>取消</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.modalBtn, styles.saveBtn]}
                 onPress={handleSave}
+                disabled={busy}
               >
                 <Text style={styles.saveBtnText}>保存</Text>
               </TouchableOpacity>
@@ -268,17 +326,9 @@ const styles = StyleSheet.create({
     fontWeight: theme.fontWeight.semibold,
     color: theme.colors.text,
   },
-  defaultBadge: {
-    backgroundColor: theme.colors.primary,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: theme.borderRadius.sm,
-  },
-  defaultBadgeText: {
-    color: theme.colors.white,
-    fontSize: theme.fontSize.xs,
-    fontWeight: theme.fontWeight.semibold,
-  },
+  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, paddingVertical: 10 },
+  error: { color: theme.colors.danger, fontSize: theme.fontSize.sm },
+  hint: { color: theme.colors.primary, marginTop: 10, fontSize: theme.fontSize.sm },
   providerDetail: {
     fontSize: theme.fontSize.xs,
     color: theme.colors.textSecondary,

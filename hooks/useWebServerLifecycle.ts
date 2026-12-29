@@ -10,16 +10,14 @@ export interface WebServerLifecycleOptions {
 
 /**
  * Auto-stops the embedded web server when the app has been backgrounded for
- * longer than `backgroundTimeoutMs`. Re-starts it when the app comes back to
- * the foreground if it was running before.
+ * longer than `backgroundTimeoutMs`. Only the user can restart sharing.
  */
 export function useWebServerLifecycle(options: WebServerLifecycleOptions = {}) {
   const { backgroundTimeoutMs = DEFAULT_BACKGROUND_TIMEOUT_MS } = options;
-  const { status, start, stop, isAvailable } = useWebServer();
+  const { stop, isAvailable } = useWebServer();
   const appState = useRef<AppStateStatus>(AppState.currentState);
-  const wasRunningBeforeBackground = useRef<boolean>(false);
+  const backgroundAt = useRef<number | null>(null);
   const backgroundTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const savedPin = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     if (Platform.OS !== 'android' || !isAvailable) return;
@@ -29,17 +27,10 @@ export function useWebServerLifecycle(options: WebServerLifecycleOptions = {}) {
       appState.current = nextState;
 
       if (previous === 'active' && nextState.match(/inactive|background/)) {
-        // Going to background.
-        wasRunningBeforeBackground.current = status.running;
-        if (status.running) {
-          backgroundTimer.current = setTimeout(async () => {
-            try {
-              await stop();
-            } catch {
-              // ignore
-            }
-          }, backgroundTimeoutMs);
-        }
+        backgroundAt.current = Date.now();
+        backgroundTimer.current = setTimeout(() => {
+          stop().catch(() => console.warn('关闭 Web 模式失败'));
+        }, backgroundTimeoutMs);
       }
 
       if (nextState === 'active' && previous.match(/inactive|background/)) {
@@ -48,11 +39,10 @@ export function useWebServerLifecycle(options: WebServerLifecycleOptions = {}) {
           clearTimeout(backgroundTimer.current);
           backgroundTimer.current = null;
         }
-        if (wasRunningBeforeBackground.current && !status.running) {
-          start(8080, savedPin.current).catch(() => {
-            // ignore — user can manually toggle
-          });
+        if (backgroundAt.current && Date.now() - backgroundAt.current >= backgroundTimeoutMs) {
+          stop().catch(() => console.warn('关闭 Web 模式失败'));
         }
+        backgroundAt.current = null;
       }
     };
 
@@ -64,14 +54,5 @@ export function useWebServerLifecycle(options: WebServerLifecycleOptions = {}) {
         backgroundTimer.current = null;
       }
     };
-  }, [backgroundTimeoutMs, isAvailable, start, status.running, stop]);
-
-  // Stash the current PIN so we can restart with the same auth.
-  useEffect(() => {
-    // The PIN is generated client-side in the WebModeScreen; we don't have
-    // direct access here. This is a placeholder for a future enhancement to
-    // persist the PIN via AsyncStorage. For now, server restarts without
-    // auth if it was previously running.
-    savedPin.current = undefined;
-  }, [status.running]);
+  }, [backgroundTimeoutMs, isAvailable, stop]);
 }

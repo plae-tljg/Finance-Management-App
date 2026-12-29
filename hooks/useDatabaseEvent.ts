@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { databaseService } from '@/services/database/DatabaseService';
+import { databaseService } from '@/services/database';
 import type { DatabaseEvent } from '@/services/database/DatabaseService';
 
 const DEBOUNCE_MS = 100;
@@ -42,4 +42,4 @@ export function useBudgetUpdate(callback: () => void) {
 
 export function useCategoryUpdate(callback: () => void) {
   useDatabaseEvent('category_updated', callback);
-} 
+}

@@ -18,6 +18,7 @@ function createBudgetService(databaseService: DatabaseServiceType) {
   const createBudget = async (
     budget: Omit<Budget, 'id' | 'createdAt' | 'updatedAt'>
   ): Promise<Budget> => {
+    if (!Number.isFinite(budget.amount) || budget.amount <= 0) throw new Error('请输入有效金额');
     return await repository.create(budget);
   };
   
@@ -25,6 +26,17 @@ function createBudgetService(databaseService: DatabaseServiceType) {
     id: number,
     budget: Partial<Budget>
   ): Promise<boolean> => {
+    if (budget.amount !== undefined && (!Number.isFinite(budget.amount) || budget.amount <= 0)) {
+      throw new Error('请输入有效金额');
+    }
+    const assignment = ['categoryId', 'accountId', 'period', 'month', 'startDate', 'endDate'] as const;
+    if (assignment.some(key => budget[key] !== undefined) && await repository.hasTransactions(id)) {
+      const current = await repository.findById(id);
+      if (!current) return false;
+      if (assignment.some(key => budget[key] !== undefined && budget[key] !== current[key])) {
+        throw new BudgetLinkedError();
+      }
+    }
     return await repository.update(id, budget);
   };
   
@@ -73,13 +85,16 @@ function createBudgetService(databaseService: DatabaseServiceType) {
     return await repository.findByMonthWithCategory(monthStr);
   };
 
-  const getBudgetWithCategory = async (id: number): Promise<Budget | null> => {
+  const getBudgetWithCategory = async (id: number): Promise<BudgetWithCategory | null> => {
     return await repository.findByIdWithCategory(id);
   };
+
+  const getBudgetRevisions = (budgetId: number) => repository.findRevisions(budgetId);
   
   return {
     getBudgets,
     getBudgetById,
+    getBudgetRevisions,
     createBudget,
     updateBudget,
     deleteBudget,
@@ -93,6 +108,12 @@ function createBudgetService(databaseService: DatabaseServiceType) {
     getBudgetsByMonthWithCategory,
     getBudgetWithCategory
   };
+}
+
+export class BudgetLinkedError extends Error {
+  constructor() {
+    super('此预算已关联交易。请先解除关联，再修改类别、账户或预算周期。');
+  }
 }
 
 const budgetServiceCache = createServiceCache<

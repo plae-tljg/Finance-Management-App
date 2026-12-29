@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
-import { databaseService, getDatabaseService } from '@/services/database';
-import type { DatabaseServiceType } from '@/services/database';
+import { databaseService } from '@/services/database';
+import { startLocalLedger } from '@/services/database/backup';
+import { getProviders } from '@/utils/aiStorage';
 
 // 全局初始化状态
 let isDatabaseInitialized = false;
@@ -32,23 +33,23 @@ export function useDatabaseSetup() {
     initializationInProgress = true;
 
     try {
-      const db = getDatabaseService() as DatabaseServiceType;
-
       // Native 模式：expo-sqlite 初始化路径。Metro 在 web 打包时把
       // `expo-sqlite` 替换为 stub（见 metro.config.js），所以这里只在原生
       // 构建里真正工作。
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const SQLite = require('expo-sqlite');
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { initializeDatabase } = require('@/services/database/initialize');
-
-      const sqliteDb = await SQLite.openDatabaseAsync('FinanceManager.db', {
-        useNewConnection: true,
-      });
 
       initializationPromise = (async () => {
         try {
-          await initializeDatabase(sqliteDb);
+          const sqliteDb = await SQLite.openDatabaseAsync('FinanceManager.db', { useNewConnection: true });
+          try {
+            await startLocalLedger(sqliteDb);
+          } catch (error) {
+            await sqliteDb.closeAsync().catch(() => undefined);
+            throw error;
+          }
+          // Migrate older keys even if the user never opens AI settings again.
+          await getProviders().catch(() => console.warn('请在 AI 配置中检查旧版密钥迁移'));
           isDatabaseInitialized = true;
           console.log('数据库初始化完成');
         } catch (err) {

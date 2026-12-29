@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { View, StyleSheet, TouchableOpacity } from 'react-native';
+import { useNavigation, useRouter } from 'expo-router';
 import { Text } from '@/components/base/Text';
 import { useMonthPreparation } from '@/hooks/useMonthPreparation';
 import theme from '@/theme';
@@ -24,9 +25,12 @@ export function MonthPrepChecklist({
   onPressBudgets,
   onPressBalances,
 }: MonthPrepChecklistProps) {
-  const { status } = useMonthPreparation(year, month);
+  const { status, refresh } = useMonthPreparation(year, month);
+  const router = useRouter();
+  const navigation = useNavigation();
+  useEffect(() => navigation.addListener('focus', refresh), [navigation, refresh]);
 
-  if (!status) return null;
+  if (!status || status.year !== year || status.month !== month) return null;
 
   const budgetsDone = !status.missingBudgets;
   const balancesDone = !status.missingBalances;
@@ -42,26 +46,24 @@ export function MonthPrepChecklist({
       label:
         status.expectedBudgetCount > 0
           ? budgetsDone
-            ? `预算已创建（${status.budgetCount}/${status.expectedBudgetCount}）`
-            : `预算待创建（${status.budgetCount}/${status.expectedBudgetCount}）`
+            ? `已创建 ${status.budgetCount} 个预算`
+            : '仍有预算待创建'
           : status.budgetCount > 0
             ? `已创建 ${status.budgetCount} 个预算`
             : '无需创建预算',
       done: budgetsDone,
-      onPress: onPressBudgets,
+      onPress: onPressBudgets ?? (() => router.push(`/budget?year=${year}&month=${month}`)),
     },
     {
       key: 'balances',
       label:
         status.totalAccounts === 0
-          ? '无需设置期初余额'
-          : balancesDone
-            ? status.accountsWithBalance > 0
-              ? `期初余额已设置（${status.accountsWithBalance}/${status.totalAccounts}）`
-              : '无需设置期初余额'
-            : `期初余额待设置（${status.accountsWithBalance}/${status.totalAccounts}）`,
+          ? '暂无账户参与对账，去管理账户'
+          : `期初余额已确认（${status.accountsWithBalance}/${status.totalAccounts}）`,
       done: balancesDone,
-      onPress: onPressBalances,
+      onPress: status.totalAccounts === 0
+        ? () => router.push('/accounts')
+        : onPressBalances ?? (() => router.push(`/accounts/monthly-balances?year=${year}&month=${month}`)),
     },
   ];
 
@@ -70,9 +72,9 @@ export function MonthPrepChecklist({
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Text style={styles.title}>本月准备</Text>
+        <Text style={styles.title}>{status.monthLabel}准备</Text>
         <Text style={[styles.state, allDone && styles.stateDone]}>
-          {allDone ? '已完成' : '还差一点'}
+          {allDone ? '已完成' : '待处理'}
         </Text>
       </View>
 
@@ -88,7 +90,7 @@ export function MonthPrepChecklist({
             {row.done ? '✓' : '○'}
           </Text>
           <Text style={[styles.label, row.done && styles.labelDone]}>
-            {row.label}
+            {row.label} ›
           </Text>
         </TouchableOpacity>
       ))}
@@ -101,7 +103,6 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.surface,
     borderRadius: theme.borderRadius.md,
     padding: theme.spacing.lg,
-    marginHorizontal: theme.spacing.lg,
     marginTop: theme.spacing.lg,
     ...theme.shadows.md,
   },

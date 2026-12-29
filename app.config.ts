@@ -4,17 +4,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'finance-manager',
   slug: 'finance-manager',
-  version: '1.4.0',
+  version: '1.5.0',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   scheme: 'myapp',
   userInterfaceStyle: 'automatic',
   newArchEnabled: true,
-  extra: {
-    DATA_CLEAR: process.env.DATA_CLEAR === 'true',
-    MIMO_API_KEY: process.env.MIMO_API_KEY || '',
-    MINIMAX_API_KEY: process.env.MINIMAX_API_KEY || '',
-  },
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.anonymous.financemanager'
@@ -43,9 +38,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       }
     ],
     'expo-sqlite',
-    'expo-image-picker'
+    'expo-image-picker',
+    'expo-secure-store'
   ],
   experiments: {
     typedRoutes: true
   }
-}); 
+});

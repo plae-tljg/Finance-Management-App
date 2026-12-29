@@ -10,8 +10,12 @@ import { MonthPrepPrompt } from '@/components/finance/common/MonthPrepPrompt';
 import type { BudgetWithCategory } from '@/services/database/repositories/BudgetRepository';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
-import { Alert, StyleSheet } from 'react-native';
+import { TouchableOpacity } from 'react-native';
 import { PageTemplate } from '@/components/base/PageTemplate';
+import { Text } from '@/components/base/Text';
+import { MonthYearPicker } from '@/components/common/ui/MonthYearPicker';
+import { reportPeriod } from '@/services/business/insights';
+import theme from '@/theme';
 
 export default function BudgetsScreen() {
   const router = useRouter();
@@ -21,138 +25,131 @@ export default function BudgetsScreen() {
   const [isLoading, setIsLoading] = React.useState(true);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
 
-  // 从URL参数获取年月，如果没有则使用当前日期
-  const currentYear = params.year ? parseInt(params.year as string) : new Date().getFullYear();
-  const currentMonth = params.month ? parseInt(params.month as string) : new Date().getMonth() + 1;
+  const { year: currentYear, month: currentMonth } = reportPeriod(params);
+  const [pickerOpen, setPickerOpen] = React.useState(false);
+  const [loadError, setLoadError] = React.useState<Error | null>(null);
+  const [preparing, setPreparing] = React.useState(false);
+  const request = React.useRef(0);
+  const budgetService = useBudgetService(databaseService);
+  const monthPreparationService = useMonthPreparationService(databaseService);
 
-  const budgetService = React.useMemo(
-    () => databaseService ? useBudgetService(databaseService) : null,
-    [databaseService]
-  );
-
-  const monthPreparationService = React.useMemo(
-    () => databaseService ? useMonthPreparationService(databaseService) : null,
-    [databaseService]
-  );
-
-  // 使用 useFocusEffect 来确保页面获得焦点时刷新数据
-  useFocusEffect(
-    React.useCallback(() => {
-      if (!isReady || !budgetService) return;
-      loadBudgets();
-    }, [isReady, budgetService, currentYear, currentMonth])
-  );
-
-  async function loadBudgets() {
-    if (!budgetService) return;
-
+  const loadBudgets = React.useCallback(async (refreshing = false) => {
+    if (!isReady) return;
+    const current = ++request.current;
     try {
-      setIsLoading(true);
-      // Always filter by the current month (or the month passed in the URL).
-      // Previously this fell back to "all budgets" when no query params were
-      // present, which made the web view (which never carries those params)
-      // show every month at once.
+      setLoadError(null);
+      setIsLoading(!refreshing);
+      setIsRefreshing(refreshing);
       const data = await budgetService.getBudgetsByMonthWithCategory(
         currentYear,
         currentMonth,
       );
-      setBudgets(data);
+      if (current === request.current) setBudgets(data);
     } catch (err) {
-      console.error('加载预算失败:', err);
+      if (current === request.current) setLoadError(err instanceof Error ? err : new Error('加载预算失败'));
     } finally {
-      setIsLoading(false);
+      if (current === request.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
-  }
+  }, [isReady, budgetService, currentYear, currentMonth]);
 
-  const onRefresh = React.useCallback(async () => {
-    if (!budgetService) return;
-    
-    try {
-      setIsRefreshing(true);
-      await loadBudgets();
-    } finally {
-      setIsRefreshing(false);
-    }
-  }, [budgetService]);
+  useFocusEffect(React.useCallback(() => {
+    void loadBudgets();
+    return () => { request.current++; };
+  }, [loadBudgets]));
 
   const handleDelete = React.useCallback(async (id: number) => {
-    if (!budgetService) return;
-    
     try {
       const success = await budgetService.deleteBudget(id);
       if (success) {
         setBudgets(prev => prev.filter(budget => budget.id !== id));
+      } else {
+        alert('预算已关联交易或不存在。请先解除关联，或刷新后重试。');
       }
     } catch (err) {
       console.error('删除预算失败:', err);
+      alert('删除预算失败，请刷新后重试。');
     }
   }, [budgetService]);
 
   const handleCarryOverBudgets = React.useCallback(async () => {
-    if (!monthPreparationService) return;
+    if (preparing) return;
+    setPreparing(true);
+    const current = request.current;
     try {
       const created = await monthPreparationService.carryOverBudgets(
         currentYear,
         currentMonth,
       );
+      if (current !== request.current) return;
       await loadBudgets();
-      Alert.alert(
-        created > 0 ? '已沿用上月预算' : '无需沿用',
+      alert(
         created > 0
           ? `已创建 ${created} 个预算，可以按需调整金额。`
           : '这个月的预算已经存在，或上月没有可沿用的预算。',
       );
     } catch (err) {
       console.error('沿用上月预算失败:', err);
-      Alert.alert('失败', '沿用上月预算失败，请重试');
+      alert('沿用上月预算失败，请重试');
+    } finally {
+      setPreparing(false);
     }
-  }, [monthPreparationService, currentYear, currentMonth]);
+  }, [monthPreparationService, currentYear, currentMonth, loadBudgets, preparing]);
 
-  if (error) {
+  if (error || loadError) {
     return <ErrorView 
-      error={error} 
-      onRetry={retry}
+      error={(error ?? loadError)!}
+      onRetry={error ? retry : () => loadBudgets()}
       message="加载预算失败" 
     />;
   }
 
-  if (!isReady || !budgetService) {
+  if (!isReady) {
     return <LoadingView message="加载中..." />;
   }
 
   return (
     <PageTemplate
-      title={params.year && params.month
-        ? `${currentYear}年${currentMonth}月预算管理`
-        : '预算管理'
+      title="预算管理"
+      rightAccessory={
+        <TouchableOpacity accessibilityRole="button" onPress={() => setPickerOpen(true)}>
+          <Text style={{ color: theme.colors.primary }}>{currentYear}年{currentMonth}月 ▾</Text>
+        </TouchableOpacity>
       }
       scrollable={false}
     >
-      <MonthPrepPrompt year={currentYear} month={currentMonth} />
+      {pickerOpen && <MonthYearPicker visible currentYear={currentYear} currentMonth={currentMonth}
+        onClose={() => setPickerOpen(false)}
+        onSelect={(year, month) => {
+          router.setParams({ year: String(year), month: String(month) });
+          setPickerOpen(false);
+        }}
+      />}
+      <MonthPrepPrompt year={currentYear} month={currentMonth} onPrepared={loadBudgets} />
 
       <BudgetList
         budgets={budgets}
         isLoading={isLoading}
         isRefreshing={isRefreshing}
-        onRefresh={onRefresh}
+        onRefresh={() => loadBudgets(true)}
         onDelete={handleDelete}
         onEdit={(id) => router.push(`/budget/edit/${id}`)}
-        title={`${currentYear}年${currentMonth}月预算管理`}
         emptyComponent={
           <EmptyState
             icon="📊"
             title={`${currentYear}年${currentMonth}月还没有预算`}
             description="沿用上个月的预算，或者从默认设置重新生成一份。"
-            actionLabel="沿用上月预算"
+            actionLabel={preparing ? '正在创建…' : '沿用上月预算'}
             onAction={handleCarryOverBudgets}
             secondaryActionLabel="设置预算默认值"
-            onSecondaryAction={() => router.push('/budget/defaults')}
+            onSecondaryAction={() => router.push({
+              pathname: '/budget/defaults', params: { year: currentYear, month: currentMonth },
+            })}
           />
         }
       />
     </PageTemplate>
   );
 }
-
-const styles = StyleSheet.create({
-}); 

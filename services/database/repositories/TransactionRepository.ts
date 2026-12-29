@@ -1,5 +1,4 @@
-import { Transaction, TransactionFields, UpdatableFields } from '../schemas/Transaction';
-import { TransactionQueries } from '../schemas/Transaction';
+import { Transaction, TransactionFields, TransactionQueries } from '../schemas/Transaction';
 import { BaseRepository } from './BaseRepository';
 import { QueryExecutor } from '../types';
 
@@ -51,7 +50,13 @@ export class TransactionRepository implements BaseRepository<Transaction> {
         data.budgetId,
         data.accountId,
         data.date,
-        data.type
+        data.type,
+        data.toAccountId ?? null,
+        data.fee ?? 0,
+        data.paymentMethod ?? null,
+        data.source ?? 'manual',
+        data.externalId ?? null,
+        data.batchId ?? null
       ]
     );
 
@@ -66,6 +71,13 @@ export class TransactionRepository implements BaseRepository<Transaction> {
   async findAll(): Promise<Transaction[]> {
     const result = await this.db.executeQuery<Transaction>(
       TransactionQueries.FIND_ALL
+    );
+    return result.rows._array;
+  }
+
+  async findRecent(limit: number): Promise<TransactionWithCategory[]> {
+    const result = await this.db.executeQuery<TransactionWithCategory>(
+      `${TransactionQueries.FIND_ALL_WITH_CATEGORY.trim()}, t.id DESC LIMIT ?`, [limit]
     );
     return result.rows._array;
   }
@@ -101,19 +113,12 @@ export class TransactionRepository implements BaseRepository<Transaction> {
   }
 
   async update(id: number, data: Partial<Transaction>): Promise<boolean> {
+    // Omitted fields stay untouched. Explicit null clears the optional note.
+    const fields = TransactionFields.UPDATABLE.filter(field => data[field] !== undefined);
+    if (!fields.length) return false;
     const result = await this.db.executeQuery(
-      TransactionQueries.UPDATE,
-      [
-        data.name,
-        data.description,
-        data.amount,
-        data.categoryId,
-        data.budgetId,
-        data.accountId,
-        data.date,
-        data.type,
-        id
-      ]
+      TransactionQueries.generateUpdateQuery(fields),
+      [...fields.map(field => data[field]), id]
     );
     return (result.changes ?? 0) > 0;
   }
@@ -168,7 +173,7 @@ export class TransactionRepository implements BaseRepository<Transaction> {
   async getTotalIncome(): Promise<number> {
     const result = await this.db.executeQuery<{total: number}>(
       TransactionQueries.GET_TOTAL_BY_TYPE,
-      ['income']
+      ['income', 'income']
     );
     return result.rows._array[0]?.total ?? 0;
   }
@@ -176,7 +181,7 @@ export class TransactionRepository implements BaseRepository<Transaction> {
   async getTotalExpense(): Promise<number> {
     const result = await this.db.executeQuery<{total: number}>(
       TransactionQueries.GET_TOTAL_BY_TYPE,
-      ['expense']
+      ['expense', 'expense']
     );
     return result.rows._array[0]?.total ?? 0;
   }
@@ -200,7 +205,7 @@ export class TransactionRepository implements BaseRepository<Transaction> {
   async findByAccountId(accountId: number): Promise<Transaction[]> {
     const result = await this.db.executeQuery<Transaction>(
       TransactionQueries.FIND_BY_ACCOUNT_ID,
-      [accountId]
+      [accountId, accountId]
     );
     return result.rows._array;
   }
@@ -208,7 +213,7 @@ export class TransactionRepository implements BaseRepository<Transaction> {
   async getTotalByAccount(accountId: number, type: 'income' | 'expense'): Promise<number> {
     const result = await this.db.executeQuery<{total: number}>(
       TransactionQueries.GET_TOTAL_BY_ACCOUNT,
-      [accountId, type]
+      [accountId, type, type]
     );
     return result.rows._array[0]?.total ?? 0;
   }
@@ -220,4 +225,4 @@ export class TransactionRepository implements BaseRepository<Transaction> {
     );
     return result.rows._array;
   }
-} 
+}

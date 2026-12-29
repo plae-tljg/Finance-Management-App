@@ -2,6 +2,14 @@ import { AccountMonthlyBalance, AccountMonthlyBalanceQueries } from '../schemas/
 import { BaseRepository } from './BaseRepository';
 import { QueryExecutor } from '../types';
 
+function fromRow(balance: AccountMonthlyBalance): AccountMonthlyBalance {
+  return {
+    ...balance,
+    openingConfirmed: Boolean(balance.openingConfirmed ?? true),
+    closingConfirmed: Boolean(balance.closingConfirmed ?? true),
+  };
+}
+
 export class AccountMonthlyBalanceRepository implements BaseRepository<AccountMonthlyBalance> {
   constructor(private db: QueryExecutor) {}
 
@@ -14,28 +22,37 @@ export class AccountMonthlyBalanceRepository implements BaseRepository<AccountMo
       AccountMonthlyBalanceQueries.FIND_BY_ID,
       [id]
     );
-    return result.rows._array[0] || null;
+    const row = result.rows._array[0];
+    return row ? fromRow(row) : null;
   }
 
   async findAll(): Promise<AccountMonthlyBalance[]> {
     const result = await this.db.executeQuery<AccountMonthlyBalance>(
       AccountMonthlyBalanceQueries.FIND_ALL
     );
-    return result.rows._array;
+    return result.rows._array.map(fromRow);
   }
 
   async create(balance: Omit<AccountMonthlyBalance, 'id' | 'createdAt' | 'updatedAt'>): Promise<AccountMonthlyBalance> {
-    const result = await this.db.executeQuery<AccountMonthlyBalance>(
-      AccountMonthlyBalanceQueries.INSERT,
-      [balance.accountId, balance.year, balance.month, balance.openingBalance, balance.closingBalance]
+    const { accountId, year, month, openingBalance, closingBalance, openingConfirmed, closingConfirmed } = balance;
+    await this.upsert(
+      accountId, year, month, openingBalance, closingBalance, openingConfirmed, closingConfirmed,
     );
-    return result.rows._array[0];
+    const saved = await this.findByAccountYearMonth(accountId, year, month);
+    if (!saved) throw new Error('读取已保存的月度余额失败');
+    return saved;
   }
 
   async update(id: number, balance: Partial<AccountMonthlyBalance>): Promise<boolean> {
     const result = await this.db.executeQuery<AccountMonthlyBalance>(
       AccountMonthlyBalanceQueries.UPDATE,
-      [balance.openingBalance, balance.closingBalance, id]
+      [
+        balance.openingBalance ?? null,
+        balance.closingBalance ?? null,
+        balance.openingConfirmed == null ? null : Number(balance.openingConfirmed),
+        balance.closingConfirmed == null ? null : Number(balance.closingConfirmed),
+        id,
+      ]
     );
     return (result.changes ?? 0) > 0;
   }
@@ -60,7 +77,8 @@ export class AccountMonthlyBalanceRepository implements BaseRepository<AccountMo
       AccountMonthlyBalanceQueries.FIND_BY_ACCOUNT_YEAR_MONTH,
       [accountId, year, month]
     );
-    return result.rows._array[0] || null;
+    const row = result.rows._array[0];
+    return row ? fromRow(row) : null;
   }
 
   async findByAccount(accountId: number): Promise<AccountMonthlyBalance[]> {
@@ -68,7 +86,7 @@ export class AccountMonthlyBalanceRepository implements BaseRepository<AccountMo
       AccountMonthlyBalanceQueries.FIND_BY_ACCOUNT,
       [accountId]
     );
-    return result.rows._array;
+    return result.rows._array.map(fromRow);
   }
 
   async findByYearMonth(year: number, month: number): Promise<AccountMonthlyBalance[]> {
@@ -76,7 +94,7 @@ export class AccountMonthlyBalanceRepository implements BaseRepository<AccountMo
       AccountMonthlyBalanceQueries.FIND_BY_YEAR_MONTH,
       [year, month]
     );
-    return result.rows._array;
+    return result.rows._array.map(fromRow);
   }
 
   async findByYear(year: number): Promise<AccountMonthlyBalance[]> {
@@ -84,13 +102,27 @@ export class AccountMonthlyBalanceRepository implements BaseRepository<AccountMo
       AccountMonthlyBalanceQueries.FIND_BY_YEAR,
       [year]
     );
-    return result.rows._array;
+    return result.rows._array.map(fromRow);
   }
 
-  async upsert(accountId: number, year: number, month: number, opening: number, closing: number): Promise<void> {
+  async upsert(
+    accountId: number, year: number, month: number, opening: number, closing: number,
+    openingConfirmed = true, closingConfirmed = true,
+  ): Promise<void> {
     await this.db.executeQuery(
       AccountMonthlyBalanceQueries.INSERT,
-      [accountId, year, month, opening, closing]
+      [accountId, year, month, opening, closing, Number(openingConfirmed), Number(closingConfirmed)]
     );
+  }
+
+  async insertIfMissing(
+    accountId: number, year: number, month: number, opening: number, closing: number,
+    openingConfirmed: boolean, closingConfirmed: boolean,
+  ): Promise<boolean> {
+    const result = await this.db.executeQuery(
+      AccountMonthlyBalanceQueries.INSERT_IF_MISSING,
+      [accountId, year, month, opening, closing, Number(openingConfirmed), Number(closingConfirmed)],
+    );
+    return (result.changes ?? 0) > 0;
   }
 }

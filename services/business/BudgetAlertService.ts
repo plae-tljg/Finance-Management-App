@@ -1,5 +1,5 @@
 import { BudgetRepository } from '../database/repositories/BudgetRepository';
-import { TransactionRepository } from '../database/repositories/TransactionRepository';
+import type { BudgetWithCategory } from '../database/schemas/Budget';
 import { DatabaseServiceType } from '../database/DatabaseService';
 
 export type AlertThreshold = 50 | 80 | 100;
@@ -29,7 +29,6 @@ const DEFAULT_SETTINGS: AlertSettings = {
 
 export function createBudgetAlertService(databaseService: DatabaseServiceType) {
   const budgetRepo = new BudgetRepository(databaseService);
-  const transactionRepo = new TransactionRepository(databaseService);
 
   let settings: AlertSettings = { ...DEFAULT_SETTINGS };
 
@@ -41,29 +40,19 @@ export function createBudgetAlertService(databaseService: DatabaseServiceType) {
     return { ...settings };
   };
 
-  const checkBudgetSpending = async (budgetId: number): Promise<BudgetAlert | null> => {
-    const budget = await budgetRepo.findByIdWithCategory(budgetId);
-    if (!budget) return null;
-
-    const startDate = budget.startDate;
-    const endDate = new Date().toISOString();
-
-    const transactions = await transactionRepo.findByBudgetId(budgetId);
-    const relevantTransactions = transactions.filter(
-      t => t.date >= startDate && t.date <= endDate
-    );
-
-    const currentSpending = relevantTransactions.reduce((sum, t) => sum + t.amount, 0);
+  const spendingAlert = (budget: BudgetWithCategory): BudgetAlert | null => {
+    if (budget.categoryType === 'income') return null;
+    const currentSpending = budget.spent;
     const percentage = budget.amount > 0 ? (currentSpending / budget.amount) * 100 : 0;
 
     const exceededThreshold = settings.thresholds
       .filter(t => percentage >= t)
-      .pop() ?? null;
+      .sort((a, b) => b - a)[0];
 
     if (!exceededThreshold) return null;
 
     return {
-      budgetId,
+      budgetId: budget.id,
       budgetName: budget.name,
       categoryName: budget.categoryName,
       threshold: exceededThreshold,
@@ -74,14 +63,19 @@ export function createBudgetAlertService(databaseService: DatabaseServiceType) {
     };
   };
 
+  const checkBudgetSpending = async (budgetId: number): Promise<BudgetAlert | null> => {
+    const budget = await budgetRepo.findByIdWithCategory(budgetId);
+    return budget ? spendingAlert(budget) : null;
+  };
+
   const getAllBudgetAlerts = async (): Promise<BudgetAlert[]> => {
     if (!settings.enabled) return [];
 
-    const budgets = await budgetRepo.findAll();
+    const budgets = await budgetRepo.findAllWithCategory();
     const alerts: BudgetAlert[] = [];
 
     for (const budget of budgets) {
-      const alert = await checkBudgetSpending(budget.id);
+      const alert = spendingAlert(budget);
       if (alert) {
         if (alert.isExceeded && settings.notifyOnExceeded) {
           alerts.push(alert);
@@ -110,10 +104,10 @@ export function createBudgetAlertService(databaseService: DatabaseServiceType) {
     exceeded: number;
     total: number;
   }> => {
-    const filter = month ? { month } : undefined;
-    const budgets = filter
-      ? await budgetRepo.findByMonthWithCategory(month!)
+    const rows = month
+      ? await budgetRepo.findByMonthWithCategory(month)
       : await budgetRepo.findAllWithCategory();
+    const budgets = rows.filter(b => b.categoryType !== 'income');
 
     let healthy = 0;
     let warning = 0;

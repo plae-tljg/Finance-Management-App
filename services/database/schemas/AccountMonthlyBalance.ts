@@ -5,12 +5,15 @@ export interface AccountMonthlyBalance {
   month: number;
   openingBalance: number;
   closingBalance: number;
+  /** Missing flags on legacy rows mean both amounts were recorded. */
+  openingConfirmed?: boolean;
+  closingConfirmed?: boolean;
   createdAt: string;
   updatedAt: string;
 }
 
 export const AccountMonthlyBalanceFields = {
-  UPDATABLE: ['accountId', 'year', 'month', 'openingBalance', 'closingBalance'] as const,
+  UPDATABLE: ['accountId', 'year', 'month', 'openingBalance', 'closingBalance', 'openingConfirmed', 'closingConfirmed'] as const,
 } as const;
 
 export const AccountMonthlyBalanceQueries = {
@@ -22,6 +25,8 @@ export const AccountMonthlyBalanceQueries = {
       month INTEGER NOT NULL,
       openingBalance DECIMAL(10,2) NOT NULL,
       closingBalance DECIMAL(10,2) NOT NULL,
+      openingConfirmed INTEGER NOT NULL DEFAULT 1,
+      closingConfirmed INTEGER NOT NULL DEFAULT 1,
       createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
       updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP,
       UNIQUE(accountId, year, month)
@@ -33,14 +38,27 @@ export const AccountMonthlyBalanceQueries = {
   `,
 
   INSERT: `
-    INSERT OR REPLACE INTO account_monthly_balances (accountId, year, month, openingBalance, closingBalance)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO account_monthly_balances (accountId, year, month, openingBalance, closingBalance, openingConfirmed, closingConfirmed)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(accountId, year, month) DO UPDATE SET
+      openingBalance = excluded.openingBalance,
+      closingBalance = excluded.closingBalance,
+      openingConfirmed = excluded.openingConfirmed,
+      closingConfirmed = excluded.closingConfirmed,
+      updatedAt = CURRENT_TIMESTAMP
+  `,
+
+  INSERT_IF_MISSING: `
+    INSERT OR IGNORE INTO account_monthly_balances (accountId, year, month, openingBalance, closingBalance, openingConfirmed, closingConfirmed)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `,
 
   UPDATE: `
     UPDATE account_monthly_balances
     SET openingBalance = COALESCE(?, openingBalance),
         closingBalance = COALESCE(?, closingBalance),
+        openingConfirmed = COALESCE(?, openingConfirmed),
+        closingConfirmed = COALESCE(?, closingConfirmed),
         updatedAt = CURRENT_TIMESTAMP
     WHERE id = ?
   `,

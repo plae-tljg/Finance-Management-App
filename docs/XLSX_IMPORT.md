@@ -238,31 +238,7 @@ ORDER BY date DESC LIMIT 10;
 
 ## 集成到应用
 
-### 方法 1：替换数据库
-
-```bash
-# 备份原数据库
-cp FinanceManager.db FinanceManager.db.backup
-
-# 替换为导入的数据库
-cp finance_imported.db FinanceManager.db
-```
-
-### 方法 2：使用调试界面导入
-
-1. 打开应用，进入调试页面
-2. 使用 SQL Terminal 执行导入
-
-### 方法 3：合并数据
-
-如果应用已有数据需要保留，可以使用 SQL 合并：
-
-```sql
--- 导入前先备份
--- 然后使用 INSERT ... SELECT 合并
-INSERT INTO categories SELECT * FROM imported_db.categories WHERE name NOT IN (SELECT name FROM categories);
-INSERT INTO transactions SELECT * FROM imported_db.transactions WHERE id NOT IN (SELECT id FROM transactions);
-```
+导出当前账本并关闭 Web 模式，在原生应用「选项 → 设置 → 从文件恢复」中选择可信文件，核对版本和笔数后确认。旧版文件会在副本中尝试升级到 v6。此操作替换整个账本，不能合并不同账本；请勿直接覆盖运行中的 SQLite 文件。导入脚本的历史字段映射参见 [IMPORT_SCRIPT.md](IMPORT_SCRIPT.md)。
 
 ## 故障排除
 

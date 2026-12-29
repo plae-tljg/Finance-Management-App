@@ -1,85 +1,32 @@
 import React from 'react';
-import { View, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
-import { Text } from '@/components/base/Text';
-import { Card } from '@/components/base/Card';
+import { Platform } from 'react-native';
 import { PageTemplate } from '@/components/base/PageTemplate';
 import { DatabaseExport } from '@/components/settings/DatabaseExport';
-import { DebugTools } from '@/components/settings/DebugTools';
 import { DatabaseDebug } from '@/components/settings/DatabaseDebug';
-import theme from '@/theme';
-import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { MenuSection, type MenuLink } from '@/components/settings/MenuSection';
 
 export default function SettingsScreen() {
+  const native = Platform.OS !== 'web';
+  const connections: MenuLink[] = [];
+  if (Platform.OS === 'android') connections.push({
+    title: 'Web 模式', icon: 'globe-outline', href: '/settings/web-mode',
+    note: '在可信局域网中用浏览器访问手机账本',
+  });
+  connections.push({
+    title: 'AI 服务', icon: 'sparkles-outline', href: '/settings/ai-config',
+    note: '配置财务秘书和截图识别模型',
+  });
+  const advanced: MenuLink[] = [{
+    title: 'SQL 终端', icon: 'terminal-outline', href: '/debug/sql-terminal',
+    note: '手动查询或修改本机账本，写入前需确认',
+  }];
+  if (__DEV__) advanced.push({ title: '调试日志', icon: 'document-text-outline', href: '/debug/log-viewer' });
   return (
     <PageTemplate title="设置">
-      <TouchableOpacity onPress={() => router.push('/settings/web-mode')}>
-        <Card style={styles.menuCard}>
-          <View style={styles.menuRow}>
-            <Ionicons name="globe-outline" size={22} color={theme.colors.primary} />
-            <Text style={styles.menuTitle}>Web 模式</Text>
-            <Text variant="caption" style={styles.menuSubtitle}>
-              通过局域网在浏览器中访问本机财务数据
-            </Text>
-            <Ionicons
-              name="chevron-forward"
-              size={20}
-              color={theme.colors.textSecondary}
-              style={styles.menuChevron}
-            />
-          </View>
-        </Card>
-      </TouchableOpacity>
-      <TouchableOpacity onPress={() => router.push('/settings/ai-config')}>
-        <Card style={styles.menuCard}>
-          <View style={styles.menuRow}>
-            <Ionicons name="sparkles" size={22} color={theme.colors.primary} />
-            <Text style={styles.menuTitle}>AI 配置</Text>
-            <Text variant="caption" style={styles.menuSubtitle}>
-              配置 AI 服务商，用于图片识别导入交易
-            </Text>
-            <Ionicons
-              name="chevron-forward"
-              size={20}
-              color={theme.colors.textSecondary}
-              style={styles.menuChevron}
-            />
-          </View>
-        </Card>
-      </TouchableOpacity>
-      <DatabaseExport />
-      <DebugTools />
-      <DatabaseDebug />
+      <MenuSection title="连接与服务" links={connections} />
+      {native && <DatabaseExport />}
+      {native && <MenuSection title="高级工具" links={advanced} />}
+      {native && __DEV__ && <DatabaseDebug />}
     </PageTemplate>
   );
 }
-
-const styles = StyleSheet.create({
-  content: {
-    flex: 1,
-    paddingHorizontal: theme.spacing.sm,
-  },
-  menuCard: {
-    marginBottom: theme.spacing.lg,
-  },
-  menuRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-  },
-  menuTitle: {
-    marginLeft: theme.spacing.sm,
-    fontSize: theme.fontSize.md,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.text,
-  },
-  menuSubtitle: {
-    flexBasis: '100%',
-    marginLeft: 30 + theme.spacing.sm,
-    marginTop: 2,
-    color: theme.colors.textSecondary,
-  },
-  menuChevron: {
-    marginLeft: 'auto',
-  },
-});

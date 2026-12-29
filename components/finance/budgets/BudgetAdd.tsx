@@ -1,14 +1,13 @@
 import React, { useCallback, memo } from 'react';
-import { StyleSheet, View, ScrollView } from 'react-native';
+import { StyleSheet, View, TextInput } from 'react-native';
 import { useBudgetForm } from '@/hooks/useBudgetForm';
 import {
   FormCard,
   AmountInput,
   CategoryInput,
-  PeriodSelector,
   SubmitButton,
 } from '@/components/ui/form';
-import { TextInput } from 'react-native';
+import { BudgetPeriodInput } from './BudgetPeriodInput';
 import { Text } from '@/components/base/Text';
 import theme from '@/theme';
 
@@ -23,6 +22,8 @@ export const BudgetAdd = memo(function BudgetAdd({ onSubmit }: BudgetAddProps) {
     amount,
     selectedCategory,
     period,
+    date,
+    setDate,
     isLoading,
     setName,
     setDescription,
@@ -66,10 +67,7 @@ export const BudgetAdd = memo(function BudgetAdd({ onSubmit }: BudgetAddProps) {
       </FormCard>
 
       <FormCard>
-        <PeriodSelector
-          value={period}
-          onChange={setPeriod}
-        />
+        <BudgetPeriodInput date={date} setDate={setDate} period={period} setPeriod={setPeriod} />
       </FormCard>
 
       <FormCard>

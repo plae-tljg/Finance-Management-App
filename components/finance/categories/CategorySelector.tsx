@@ -16,10 +16,7 @@ export function CategorySelector({ onSelect, selectedId }: CategorySelectorProps
   const [categories, setCategories] = React.useState<any[]>([]);
   const [isLoading, setIsLoading] = React.useState(true);
 
-  const categoryService = React.useMemo(
-    () => databaseService ? useCategoryService(databaseService) : null,
-    [databaseService]
-  );
+  const categoryService = useCategoryService(databaseService);
 
   React.useEffect(() => {
     if (!isReady || !categoryService) return;
@@ -120,4 +117,4 @@ const styles = StyleSheet.create({
     width: '32%',
     marginBottom: 6,
   },
-}); 
+});

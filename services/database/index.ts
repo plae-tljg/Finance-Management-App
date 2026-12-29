@@ -9,7 +9,7 @@ export type {
 
 export type FacadeExtras = {
   isConnected?(): boolean;
-  connect?(baseUrl?: string): Promise<void>;
+  connect?(baseUrl?: string, token?: string): Promise<void>;
   disconnect?(): void;
 };
 

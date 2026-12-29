@@ -37,22 +37,13 @@ export const BudgetDefaultQueries = {
 
   UPDATE: `
     UPDATE budget_defaults
-    SET amount = ?,
-        period = ?,
+    SET amount = COALESCE(?, amount),
+        period = COALESCE(?, period),
         updatedAt = CURRENT_TIMESTAMP
-    WHERE categoryId = ?
+    WHERE id = ?
   `,
 
-  UPSERT: `
-    INSERT INTO budget_defaults (categoryId, amount, period)
-    VALUES (?, ?, ?)
-    ON CONFLICT(categoryId) DO UPDATE SET
-      amount = excluded.amount,
-      period = excluded.period,
-      updatedAt = CURRENT_TIMESTAMP
-  `,
-
-  DELETE: 'DELETE FROM budget_defaults WHERE categoryId = ?',
+  DELETE: 'DELETE FROM budget_defaults WHERE id = ?',
 
   FIND_BY_ID: 'SELECT * FROM budget_defaults WHERE id = ?',
 

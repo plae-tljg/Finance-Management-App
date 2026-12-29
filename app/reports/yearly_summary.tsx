@@ -1,118 +1,38 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { View, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import { View, StyleSheet, TouchableOpacity } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Card } from '@/components/base/Card';
 import { Text } from '@/components/base/Text';
 import { PageTemplate } from '@/components/base/PageTemplate';
-import { useFinance } from '@/contexts/FinanceContext';
+import { ReportStatus } from '@/components/finance/reports/ReportUI';
+import { useReportData } from '@/components/finance/reports/useReportData';
+import { reportPeriod, yearBreakdown } from '@/services/business/insights';
 import { useTransactionService } from '@/services/business/TransactionService';
 import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
 import theme from '@/theme';
 
-interface YearlyStat {
-  year: number;
-  totalIncome: number;
-  totalExpense: number;
-  balance: number;
-  transactionCount: number;
-}
-
 export default function YearlySummaryPage() {
-  const { isReady } = useFinance();
-  const { databaseService } = useDatabaseSetup();
-  const transactionService = useTransactionService(databaseService);
+  const { year } = reportPeriod(useLocalSearchParams());
+  const setup = useDatabaseSetup();
+  const transactionService = useTransactionService(setup.databaseService);
+  const [selectedYear, setSelectedYear] = useState(year);
+  const load = useCallback(async () => {
+    // Pad both boundaries for UTC timestamps, then group by the local year.
+    const rows = await transactionService.getTransactionsByDateRange(`${year - 3}-12-31`, `${year + 1}-01-02`);
+    return [year - 2, year - 1, year].map(y => yearBreakdown(rows, y));
+  }, [transactionService, year]);
+  const { data: yearlyStats, failed, reload } = useReportData(setup, load);
 
-  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
-  const [yearlyStats, setYearlyStats] = useState<YearlyStat[]>([]);
-  const [monthlyBreakdown, setMonthlyBreakdown] = useState<{
-    month: string;
-    income: number;
-    expense: number;
-  }[]>([]);
-
-  const loadData = useCallback(async () => {
-    if (!transactionService || !isReady) return;
-
-    try {
-      const years: YearlyStat[] = [];
-      const currentYear = new Date().getFullYear();
-
-      for (let y = currentYear - 2; y <= currentYear; y++) {
-        const startDate = `${y}-01-01`;
-        const endDate = `${y + 1}-01-01`;
-
-        const transactions = await transactionService.getTransactionsByDateRangeWithCategory(
-          startDate,
-          endDate
-        );
-
-        const income = transactions
-          .filter(t => t.type === 'income')
-          .reduce((sum, t) => sum + t.amount, 0);
-
-        const expense = transactions
-          .filter(t => t.type === 'expense')
-          .reduce((sum, t) => sum + t.amount, 0);
-
-        years.push({
-          year: y,
-          totalIncome: income,
-          totalExpense: expense,
-          balance: income - expense,
-          transactionCount: transactions.length,
-        });
-      }
-
-      setYearlyStats(years);
-
-      const startDate = `${selectedYear}-01-01`;
-      const endDate = `${selectedYear + 1}-01-01`;
-
-      const yearTransactions = await transactionService.getTransactionsByDateRangeWithCategory(
-        startDate,
-        endDate
-      );
-
-      const monthly = [];
-      for (let m = 1; m <= 12; m++) {
-        const monthTransactions = yearTransactions.filter(t => {
-          const date = new Date(t.date);
-          return date.getFullYear() === selectedYear && date.getMonth() + 1 === m;
-        });
-
-        const income = monthTransactions
-          .filter(t => t.type === 'income')
-          .reduce((sum, t) => sum + t.amount, 0);
-
-        const expense = monthTransactions
-          .filter(t => t.type === 'expense')
-          .reduce((sum, t) => sum + t.amount, 0);
-
-        monthly.push({
-          month: `${m}月`,
-          income,
-          expense,
-        });
-      }
-
-      setMonthlyBreakdown(monthly.filter(m => m.income > 0 || m.expense > 0));
-    } catch (error) {
-      console.error('加载年度数据失败:', error);
-    }
-  }, [transactionService, isReady, selectedYear]);
-
-  useEffect(() => {
-    if (isReady) {
-      loadData();
-    }
-  }, [isReady, loadData]);
-
-  const selectedYearStat = yearlyStats.find(y => y.year === selectedYear) || {
-    year: selectedYear,
-    totalIncome: 0,
-    totalExpense: 0,
-    balance: 0,
-    transactionCount: 0,
-  };
+  const selectedYearStat = yearlyStats?.find(y => y.year === selectedYear) ?? yearlyStats?.[2];
+  if (!yearlyStats || !selectedYearStat || failed) return (
+    <PageTemplate title="年度总结">
+      <ReportStatus failed={failed} reload={reload} />
+    </PageTemplate>
+  );
+  const monthlyBreakdown = selectedYearStat.months.filter(m => m.income > 0 || m.expense > 0);
+  const now = new Date();
+  const months = selectedYearStat.year === now.getFullYear()
+    ? Math.max(now.getMonth() + 1, ...monthlyBreakdown.map(m => m.month)) : 12;
 
   return (
     <PageTemplate title="年度总结">
@@ -122,13 +42,13 @@ export default function YearlySummaryPage() {
             key={stat.year}
             style={[
               styles.yearButton,
-              selectedYear === stat.year && styles.yearButtonActive,
+              selectedYearStat.year === stat.year && styles.yearButtonActive,
             ]}
             onPress={() => setSelectedYear(stat.year)}
           >
             <Text style={[
               styles.yearButtonText,
-              selectedYear === stat.year && styles.yearButtonTextActive,
+              selectedYearStat.year === stat.year && styles.yearButtonTextActive,
             ]}>
               {stat.year}
             </Text>
@@ -137,7 +57,7 @@ export default function YearlySummaryPage() {
       </View>
 
       <Card style={styles.summaryCard}>
-        <Text style={styles.sectionTitle}>{selectedYear}年总结</Text>
+        <Text style={styles.sectionTitle}>{selectedYearStat.year}年总结</Text>
 
         <View style={styles.yearTotalRow}>
           <View style={styles.yearTotalItem}>
@@ -169,15 +89,15 @@ export default function YearlySummaryPage() {
           <Text style={styles.statValue}>{selectedYearStat.transactionCount} 笔</Text>
         </View>
         <View style={styles.statRow}>
-          <Text style={styles.statLabel}>月均支出</Text>
+          <Text style={styles.statLabel}>月均支出（{months}个月）</Text>
           <Text style={styles.statValue}>
-            ¥{(selectedYearStat.totalExpense / 12).toFixed(2)}
+            ¥{(selectedYearStat.totalExpense / months).toFixed(2)}
           </Text>
         </View>
         <View style={styles.statRow}>
-          <Text style={styles.statLabel}>月均收入</Text>
+          <Text style={styles.statLabel}>月均收入（{months}个月）</Text>
           <Text style={styles.statValue}>
-            ¥{(selectedYearStat.totalIncome / 12).toFixed(2)}
+            ¥{(selectedYearStat.totalIncome / months).toFixed(2)}
           </Text>
         </View>
       </Card>
@@ -185,24 +105,25 @@ export default function YearlySummaryPage() {
       {monthlyBreakdown.length > 0 && (
         <Card style={styles.monthlyCard}>
           <Text style={styles.sectionTitle}>月度明细</Text>
-          {monthlyBreakdown.map((item, index) => (
-            <View key={index} style={styles.monthlyRow}>
-              <Text style={styles.monthlyMonth}>{item.month}</Text>
+          {monthlyBreakdown.map(item => (
+            <TouchableOpacity key={item.month} style={styles.monthlyRow}
+              onPress={() => router.push(`/reports?year=${selectedYearStat.year}&month=${item.month}`)}>
+              <Text style={styles.monthlyMonth}>{item.month}月</Text>
               <View style={styles.monthlyValues}>
                 <Text style={[styles.monthlyValue, { color: theme.colors.income }]}>
-                  +¥{item.income.toFixed(0)}
+                  +¥{item.income.toFixed(2)}
                 </Text>
                 <Text style={[styles.monthlyValue, { color: theme.colors.expense }]}>
-                  -¥{item.expense.toFixed(0)}
+                  -¥{item.expense.toFixed(2)}
                 </Text>
                 <Text style={[
                   styles.monthlyBalance,
                   { color: (item.income - item.expense) >= 0 ? theme.colors.income : theme.colors.expense }
                 ]}>
-                  ¥{(item.income - item.expense).toFixed(0)}
+                  ¥{item.balance.toFixed(2)}
                 </Text>
               </View>
-            </View>
+            </TouchableOpacity>
           ))}
         </Card>
       )}
@@ -213,7 +134,8 @@ export default function YearlySummaryPage() {
 const styles = StyleSheet.create({
   yearSelector: {
     flexDirection: 'row',
-    padding: theme.spacing.lg,
+    flexWrap: 'wrap',
+    paddingTop: theme.spacing.sm,
     paddingBottom: theme.spacing.md,
     gap: theme.spacing.sm,
   },
@@ -238,7 +160,6 @@ const styles = StyleSheet.create({
     color: theme.colors.white,
   },
   summaryCard: {
-    marginHorizontal: theme.spacing.lg,
     marginBottom: theme.spacing.md,
   },
   sectionTitle: {
@@ -292,7 +213,6 @@ const styles = StyleSheet.create({
     color: theme.colors.text,
   },
   monthlyCard: {
-    marginHorizontal: theme.spacing.lg,
     marginBottom: theme.spacing.xxl,
   },
   monthlyRow: {
@@ -310,7 +230,10 @@ const styles = StyleSheet.create({
   },
   monthlyValues: {
     flexDirection: 'row',
-    gap: theme.spacing.md,
+    flexWrap: 'wrap',
+    flexShrink: 1,
+    justifyContent: 'flex-end',
+    gap: theme.spacing.sm,
   },
   monthlyValue: {
     fontSize: theme.fontSize.sm,

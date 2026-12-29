@@ -138,11 +138,8 @@ export const CategoryQueries = {
   `,
 
   generateUpdateQuery: (fields: string[]): string => {
-    const setClause = fields.map(field => {
-      const dbField = field.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`);
-      return `${dbField} = ?`;
-    }).join(', ');
+    const setClause = fields.map(field => `${field} = ?`).join(', ');
     
     return `UPDATE categories SET ${setClause}, updatedAt = CURRENT_TIMESTAMP WHERE id = ?`;
   }
-} as const; 
+} as const;

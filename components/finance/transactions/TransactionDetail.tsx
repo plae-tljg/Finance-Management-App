@@ -3,6 +3,7 @@ import { View, StyleSheet } from 'react-native';
 import { Text } from '@/components/base/Text';
 import type { Transaction } from '@/services/database/schemas/Transaction';
 import { formatCurrency } from '@/utils/format';
+import { parseTransactionDate } from '@/utils/transactionDate';
 import { useCategoryService } from '@/services/business/CategoryService';
 import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
 
@@ -44,9 +45,9 @@ export function TransactionDetail({ transaction }: TransactionDetailProps) {
         <Text style={styles.label}>金额</Text>
         <Text style={[
           styles.amount,
-          type === 'income' ? styles.income : styles.expense
+          type === 'income' ? styles.income : type === 'expense' ? styles.expense : null
         ]}>
-          {type === 'income' ? '+' : '-'}{formatCurrency(amount)}
+          {type === 'income' ? '+' : type === 'expense' ? '-' : '转账 '}{formatCurrency(amount)}
         </Text>
       </View>
 
@@ -59,17 +60,17 @@ export function TransactionDetail({ transaction }: TransactionDetailProps) {
 
       <View style={styles.card}>
         <Text style={styles.label}>日期</Text>
-        <Text style={styles.value}>{new Date(date).toLocaleDateString()}</Text>
+        <Text style={styles.value}>{parseTransactionDate(date).toLocaleDateString()}</Text>
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.label}>类别</Text>
-        <Text style={styles.value}>{categoryName}</Text>
+        <Text style={styles.label}>支付方式</Text>
+        <Text style={styles.value}>{transaction.paymentMethod ?? '未记录'}</Text>
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.label}>预算</Text>
-        <Text style={styles.value}>{budgetId || '未分配预算'}</Text>
+        <Text style={styles.label}>{type === 'transfer' ? '手续费' : categoryName}</Text>
+        <Text style={styles.value}>{type === 'transfer' ? formatCurrency(transaction.fee ?? 0) : budgetId || '未分配预算'}</Text>
       </View>
     </View>
   );

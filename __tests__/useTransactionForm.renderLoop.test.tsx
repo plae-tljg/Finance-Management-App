@@ -20,6 +20,10 @@
 import React from 'react';
 import { act, create } from 'react-test-renderer';
 
+jest.mock('@/services/business/preferences', () => ({
+  getPreferences: async () => ({ defaultAccountId: 1, merchantRules: [] }),
+}));
+
 const mockAccountRows = [
   {
     id: 1,

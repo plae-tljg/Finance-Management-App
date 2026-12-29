@@ -4,11 +4,34 @@ export interface Account {
   type: 'cash' | 'bank' | 'digital_wallet' | 'savings' | 'other';
   icon: string;
   color: string;
+  /** Legacy reference only. Transactions and monthly reconciliation never maintain this value. */
   balance: number;
   isActive: boolean;
+  trackingEnabled?: boolean;
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export function isTrackingEnabled(account: Pick<Account, 'type' | 'trackingEnabled'>): boolean {
+  return Boolean(account.trackingEnabled ?? (account.type === 'bank'));
+}
+
+export function isTrackedAccount(account: Account): boolean {
+  return Boolean(account.isActive ?? true) && isTrackingEnabled(account);
+}
+
+// A missing preference uses the primary bank. Explicit unknown and retired
+// choices stay unknown; never silently move a user's entries between banks.
+export function defaultFundingAccount<T extends Pick<Account, 'id' | 'name' | 'type'> & Partial<Pick<Account, 'isActive'>>>(
+  accounts: T[], choice: number | null | undefined,
+): T | undefined {
+  const active = accounts.filter(a => a.isActive ?? true);
+  if (choice !== undefined) return active.find(a => a.id === choice);
+  const banks = active.filter(a => a.type === 'bank');
+  if (banks.length === 1) return banks[0];
+  const primary = banks.filter(a => a.name === '银行账户');
+  return primary.length === 1 ? primary[0] : undefined;
 }
 
 export const DEFAULT_ACCOUNTS: Omit<Account, 'id' | 'createdAt' | 'updatedAt'>[] = [
@@ -18,6 +41,7 @@ export const DEFAULT_ACCOUNTS: Omit<Account, 'id' | 'createdAt' | 'updatedAt'>[]
     icon: '💵',
     color: '#34C759',
     balance: 0,
+    trackingEnabled: false,
     isActive: true,
     sortOrder: 1,
   },
@@ -27,6 +51,7 @@ export const DEFAULT_ACCOUNTS: Omit<Account, 'id' | 'createdAt' | 'updatedAt'>[]
     icon: '🏦',
     color: '#007AFF',
     balance: 0,
+    trackingEnabled: true,
     isActive: true,
     sortOrder: 2,
   },
@@ -36,15 +61,16 @@ export const DEFAULT_ACCOUNTS: Omit<Account, 'id' | 'createdAt' | 'updatedAt'>[]
     icon: '📱',
     color: '#5856D6',
     balance: 0,
+    trackingEnabled: false,
     isActive: true,
     sortOrder: 3,
   },
 ];
 
 export const AccountFields = {
-  UPDATABLE: ['name', 'type', 'icon', 'color', 'balance', 'isActive', 'sortOrder'] as const,
+  UPDATABLE: ['name', 'type', 'icon', 'color', 'isActive', 'sortOrder', 'trackingEnabled'] as const,
   REQUIRED: ['name', 'type', 'icon', 'color'] as const,
-  OPTIONAL: ['balance', 'isActive', 'sortOrder'] as const,
+  OPTIONAL: ['balance', 'isActive', 'sortOrder', 'trackingEnabled'] as const,
 };
 
 export type UpdatableFields = typeof AccountFields.UPDATABLE[number];
@@ -61,6 +87,7 @@ export const AccountQueries = {
       balance DECIMAL(10,2) DEFAULT 0,
       isActive INTEGER DEFAULT 1,
       sortOrder INTEGER DEFAULT 0,
+      trackingEnabled INTEGER NOT NULL DEFAULT 0,
       createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
       updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP
     )
@@ -72,8 +99,8 @@ export const AccountQueries = {
   `,
 
   INSERT: `
-    INSERT INTO accounts (name, type, icon, color, balance, isActive, sortOrder)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO accounts (name, type, icon, color, balance, isActive, sortOrder, trackingEnabled)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `,
 
   UPDATE: `
@@ -82,9 +109,9 @@ export const AccountQueries = {
         type = COALESCE(?, type),
         icon = COALESCE(?, icon),
         color = COALESCE(?, color),
-        balance = COALESCE(?, balance),
         isActive = COALESCE(?, isActive),
         sortOrder = COALESCE(?, sortOrder),
+        trackingEnabled = COALESCE(?, trackingEnabled),
         updatedAt = CURRENT_TIMESTAMP
     WHERE id = ?
   `,
@@ -101,13 +128,8 @@ export const AccountQueries = {
 
   COUNT_ALL: 'SELECT COUNT(*) as count FROM accounts',
 
-  UPDATE_BALANCE: 'UPDATE accounts SET balance = ?, updatedAt = CURRENT_TIMESTAMP WHERE id = ?',
-
   generateUpdateQuery: (fields: string[]): string => {
-    const setClause = fields.map(field => {
-      const dbField = field.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`);
-      return `${dbField} = ?`;
-    }).join(', ');
+    const setClause = fields.map(field => `${field} = ?`).join(', ');
     return `UPDATE accounts SET ${setClause}, updatedAt = CURRENT_TIMESTAMP WHERE id = ?`;
   },
 };

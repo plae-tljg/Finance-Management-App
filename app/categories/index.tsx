@@ -35,6 +35,7 @@ const CategoryItem = memo(function CategoryItem({ category, onEdit }: { category
 export default function CategoriesPage() {
   const { categories, isLoadingCategories, loadCategories } = useFinance();
   const { isReady, databaseService } = useDatabaseSetup();
+  const svc = useCategoryService(databaseService);
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
@@ -80,7 +81,6 @@ export default function CategoriesPage() {
           onPress: async () => {
             setIsResetting(true);
             try {
-              const svc = useCategoryService(databaseService);
               const result = await svc.resetToDefaults();
               await loadCategories();
               Alert.alert(
@@ -96,7 +96,7 @@ export default function CategoriesPage() {
         },
       ],
     );
-  }, [databaseService, isReady, isResetting, categories, loadCategories]);
+  }, [databaseService, isReady, isResetting, categories, loadCategories, svc]);
 
   if (isLoadingCategories) {
     return (

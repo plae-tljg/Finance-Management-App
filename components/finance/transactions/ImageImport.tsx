@@ -1,836 +1,273 @@
-import React, { useState, useEffect, memo } from 'react';
+import React, { useState } from 'react';
 import {
-  View,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  ActivityIndicator,
-  Image,
-  TextInput,
+  ActivityIndicator, Image, ScrollView, StyleSheet, TextInput, TouchableOpacity, View,
 } from 'react-native';
+import { router } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { Text } from '@/components/base/Text';
 import { Card } from '@/components/base/Card';
-import { Ionicons } from '@expo/vector-icons';
-import theme from '@/theme';
 import { useImageImport } from '@/hooks/useImageImport';
-import { useCategoryService } from '@/services/business/CategoryService';
-import { useAccountService } from '@/services/business/AccountService';
-import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
-import type { Category } from '@/services/database/schemas/Category';
-import type { Account } from '@/services/database/schemas/Account';
+import { matchingBudgets } from '@/services/business/importReview';
+import { PAYMENT_METHODS } from '@/services/database/schemas/Transaction';
+import theme from '@/theme';
 
-interface ImageImportProps {
-  onSubmit: () => void;
-}
+type ImportState = ReturnType<typeof useImageImport>;
+type Review = ImportState['reviews'][number];
+const kinds = { expense: '支出', income: '收入', transfer: '转账' } as const;
 
-export const ImageImport = memo(function ImageImport({ onSubmit }: ImageImportProps) {
-  const { isReady, databaseService } = useDatabaseSetup();
-  const categoryService = useCategoryService(databaseService);
-  const accountService = useAccountService(databaseService);
-
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [accounts, setAccounts] = useState<Account[]>([]);
-
-  const {
-    step,
-    selectedImages,
-    extractedTransactions,
-    importProgress,
-    importFailures,
-    thinkingText,
-    responseText,
-    error,
-    pickImages,
-    analyzeImages,
-    updateTransaction,
-    toggleTransaction,
-    toggleAll,
-    importAll,
-    reset,
-  } = useImageImport({ onSuccess: onSubmit });
-
-  useEffect(() => {
-    if (!isReady) return;
-    categoryService.getActiveCategories().then(setCategories);
-    accountService.getAccounts().then(setAccounts);
-  }, [isReady, categoryService, accountService]);
-
-  const includedCount = extractedTransactions.filter(t => t.included).length;
-  const noBudgetCount = extractedTransactions.filter(t => !t.budgetId).length;
-
-  // Select step
-  if (step === 'select') {
-    return (
-      <ScrollView style={styles.content}>
-        <TouchableOpacity style={styles.pickButton} onPress={pickImages}>
-          <Ionicons name="images-outline" size={32} color={theme.colors.primary} />
-          <Text style={styles.pickButtonText}>选择账单截图</Text>
-          <Text style={styles.pickButtonHint}>支持支付宝、微信支付等账单截图，可多选</Text>
-        </TouchableOpacity>
-
-        {selectedImages.length > 0 && (
-          <Card style={styles.previewCard}>
-            <Text style={styles.previewTitle}>已选择 {selectedImages.length} 张图片</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.previewScroll}>
-              {selectedImages.map((uri, i) => (
-                <Image key={i} source={{ uri }} style={styles.previewImage} />
-              ))}
-            </ScrollView>
-            <TouchableOpacity style={styles.analyzeButton} onPress={analyzeImages}>
-              <Ionicons name="sparkles" size={18} color={theme.colors.white} />
-              <Text style={styles.analyzeButtonText}>开始识别</Text>
-            </TouchableOpacity>
-          </Card>
-        )}
-
-        {error && (
-          <Card style={styles.errorCard}>
-            <Ionicons name="alert-circle" size={18} color={theme.colors.danger} />
-            <Text style={styles.errorText}>{error}</Text>
-          </Card>
-        )}
-      </ScrollView>
-    );
-  }
-
-  // Analyzing step - chat with thinking + response
-  if (step === 'analyzing') {
-    return (
-      <View style={styles.chatContainer}>
-        <ScrollView style={styles.chatScroll} contentContainerStyle={styles.chatContent}>
-          {/* User bubble */}
-          <View style={styles.chatRowUser}>
-            <View style={styles.chatBubbleUser}>
-              <Text style={styles.chatBubbleUserText}>请识别这些账单截图中的交易记录</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chatImageRow}>
-                {selectedImages.map((uri, i) => (
-                  <Image key={i} source={{ uri }} style={styles.chatImage} />
-                ))}
-              </ScrollView>
-            </View>
-            <View style={styles.chatAvatarUser}>
-              <Ionicons name="person" size={16} color={theme.colors.white} />
-            </View>
-          </View>
-
-          {/* AI thinking bubble */}
-          {thinkingText && (
-            <View style={styles.chatRowAI}>
-              <View style={styles.chatAvatarAI}>
-                <Ionicons name="sparkles" size={16} color={theme.colors.white} />
-              </View>
-              <View style={styles.chatThinkingBubble}>
-                <View style={styles.thinkingLabel}>
-                  <Ionicons name="bulb-outline" size={12} color={theme.colors.textSecondary} />
-                  <Text style={styles.thinkingLabelText}>思考中</Text>
-                </View>
-                <Text style={styles.chatThinkingText} numberOfLines={3} ellipsizeMode="tail">
-                  {thinkingText}
-                </Text>
-              </View>
-            </View>
-          )}
-
-          {/* AI response bubble */}
-          {(responseText || (!thinkingText && !responseText)) && (
-            <View style={styles.chatRowAI}>
-              <View style={styles.chatAvatarAI}>
-                <Ionicons name="sparkles" size={16} color={theme.colors.white} />
-              </View>
-              <View style={styles.chatBubbleAI}>
-                {responseText ? (
-                  <Text style={styles.chatAIText} selectable>{responseText}</Text>
-                ) : (
-                  <View style={styles.chatWaiting}>
-                    <ActivityIndicator size="small" color={theme.colors.primary} />
-                    <Text style={styles.chatWaitingText}>等待 AI 响应...</Text>
-                  </View>
-                )}
-                {thinkingText && !responseText && (
-                  <ActivityIndicator size="small" color={theme.colors.primary} style={{ marginTop: 6 }} />
-                )}
-              </View>
-            </View>
-          )}
-        </ScrollView>
-      </View>
-    );
-  }
-
-  // Review step - card-based
-  if (step === 'review') {
-    return (
-      <ScrollView style={styles.content}>
-        <Card style={styles.summaryCard}>
-          <View style={styles.summaryRow}>
-            <Text style={styles.summaryText}>
-              识别到 {extractedTransactions.length} 笔交易，已选 {includedCount}
-            </Text>
-            <TouchableOpacity onPress={() => toggleAll(includedCount < extractedTransactions.length)}>
-              <Text style={styles.selectAllText}>
-                {includedCount === extractedTransactions.length ? '取消全选' : '全选'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-          {noBudgetCount > 0 && (
-            <View style={styles.budgetWarning}>
-              <Ionicons name="warning" size={14} color={theme.colors.warning} />
-              <Text style={styles.budgetWarningText}>
-                {noBudgetCount} 笔无匹配预算的交易已自动取消选中，请在预算页面创建对应预算后再导入
-              </Text>
-            </View>
-          )}
-        </Card>
-
-        {/* Transaction cards */}
-        {extractedTransactions.map((t, i) => (
-          <TransactionCard
-            key={i}
-            transaction={t}
-            categories={categories}
-            accounts={accounts}
-            onUpdate={updates => updateTransaction(i, updates)}
-            onToggle={() => toggleTransaction(i)}
-          />
-        ))}
-
-        <View style={styles.actionRow}>
-          <TouchableOpacity style={styles.secondaryButton} onPress={reset}>
-            <Text style={styles.secondaryButtonText}>重新选择</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.primaryButton, includedCount === 0 && styles.disabledButton]}
-            onPress={() => importAll()}
-            disabled={includedCount === 0}
-          >
-            <Text style={styles.primaryButtonText}>导入选中 ({includedCount})</Text>
-          </TouchableOpacity>
-        </View>
-      </ScrollView>
-    );
-  }
-
-  // Importing step
-  if (step === 'importing') {
-    return (
-      <View style={styles.centerContent}>
-        <ActivityIndicator size="large" color={theme.colors.primary} />
-        <Text style={styles.analyzingText}>导入中...</Text>
-        <Text style={styles.analyzingSubtext}>
-          {importProgress.current}/{importProgress.total}
-        </Text>
-      </View>
-    );
-  }
-
-  // Done step
-  if (step === 'done') {
-    const successCount = importProgress.current - importFailures.length;
-    return (
-      <ScrollView style={styles.content}>
-        <View style={styles.doneContainer}>
-          <Ionicons name="checkmark-circle" size={64} color={theme.colors.success} />
-          <Text style={styles.doneText}>导入完成</Text>
-          <Text style={styles.doneSubtext}>成功 {successCount} 笔，失败 {importFailures.length} 笔</Text>
-        </View>
-
-        {importFailures.length > 0 && (
-          <Card style={styles.failuresCard}>
-            <Text style={styles.failuresTitle}>失败明细</Text>
-            {importFailures.map((f, i) => (
-              <View key={i} style={styles.failureRow}>
-                <Ionicons name="close-circle" size={14} color={theme.colors.danger} />
-                <Text style={styles.failureText}>{f}</Text>
-              </View>
-            ))}
-          </Card>
-        )}
-
-        <View style={styles.actionRow}>
-          <TouchableOpacity style={styles.primaryButton} onPress={reset}>
-            <Text style={styles.primaryButtonText}>继续导入</Text>
-          </TouchableOpacity>
-        </View>
-      </ScrollView>
-    );
-  }
-
-  return null;
-});
-
-// Transaction card component - one per row
-interface TransactionCardProps {
-  transaction: any;
-  categories: Category[];
-  accounts: Account[];
-  onUpdate: (updates: any) => void;
-  onToggle: () => void;
-}
-
-const TransactionCard = memo(function TransactionCard({
-  transaction,
-  categories,
-  accounts,
-  onUpdate,
-  onToggle,
-}: TransactionCardProps) {
-  const t = transaction;
-  const selectedCategory = categories.find(c => c.id === t.categoryId);
-  const selectedAccount = accounts.find(a => a.id === t.accountId);
-  const typeCategories = categories.filter(c => c.type === (t.type === 'income' ? 'income' : 'expense'));
-
+function Action({ title, onPress, disabled, primary, danger }: {
+  title: string; onPress: () => void; disabled?: boolean; primary?: boolean; danger?: boolean;
+}) {
   return (
-    <Card style={[styles.txCard, !t.included && styles.txCardExcluded]}>
-      {/* Header: checkbox + type badge */}
-      <View style={styles.txCardHeader}>
-        <TouchableOpacity onPress={onToggle} style={styles.txCheckbox}>
-          <Ionicons
-            name={t.included ? 'checkbox' : 'square-outline'}
-            size={22}
-            color={t.included ? theme.colors.primary : theme.colors.textTertiary}
-          />
-        </TouchableOpacity>
-        <View style={{ flex: 1 }} />
-        <TouchableOpacity
-          onPress={() => onUpdate({ type: t.type === 'expense' ? 'income' : 'expense' })}
-          style={[styles.txTypeBadge, t.type === 'income' ? styles.txIncomeBadge : styles.txExpenseBadge]}
-        >
-          <Text style={styles.txTypeBadgeText}>{t.type === 'income' ? '收入' : '支出'}</Text>
-        </TouchableOpacity>
+    <TouchableOpacity
+      accessibilityRole="button" disabled={disabled} onPress={onPress}
+      style={[s.action, primary && s.primary, disabled && s.disabled]}
+    >
+      <Text style={[s.actionText, primary && s.white, danger && s.error]}>{title}</Text>
+    </TouchableOpacity>
+  );
+}
+
+function Choices<T extends number | string | null>({ label, choices, value, select }: {
+  label: string; choices: { id: T; name: string }[]; value: T; select: (id: T) => void;
+}) {
+  return (
+    <View style={s.field}>
+      <Text style={s.hint}>{label}</Text>
+      <View style={s.wrap}>
+        {choices.map(c => (
+          <TouchableOpacity key={String(c.id)} accessibilityRole="radio" accessibilityState={{ checked: c.id === value }}
+            onPress={() => select(c.id)} style={[s.chip, c.id === value && s.primary]}>
+            <Text style={[s.chipText, c.id === value && s.white]}>{c.name}</Text>
+          </TouchableOpacity>
+        ))}
       </View>
+    </View>
+  );
+}
 
-      {/* Name - editable, full width */}
-      <TextInput
-        style={styles.txNameInput}
-        value={t.name}
-        onChangeText={text => onUpdate({ name: text })}
-        placeholder="交易名称"
-      />
+function Field({ label, value, onChange, numeric, hint }: {
+  label: string; value: string; onChange: (value: string) => void; numeric?: boolean; hint?: string;
+}) {
+  return (
+    <View style={s.field}>
+      <Text style={s.hint}>{label}</Text>
+      <TextInput style={s.input} accessibilityLabel={label} value={value} onChangeText={onChange}
+        keyboardType={numeric ? 'decimal-pad' : 'default'} placeholder={hint ?? '未知'} maxLength={240} />
+    </View>
+  );
+}
 
-      {/* Amount - large */}
-      <View style={styles.txAmountRow}>
-        <Text style={styles.txCurrencySign}>$</Text>
-        <TextInput
-          style={styles.txAmountInput}
-          value={String(t.amount)}
-          onChangeText={text => onUpdate({ amount: parseFloat(text) || 0 })}
-          keyboardType="decimal-pad"
-        />
+function DraftCard({ review, context, update, readOnly }: {
+  review: Review; context: ImportState['context']; update: ImportState['update']; readOnly: boolean;
+}) {
+  const { row, duplicate, transfer, error } = review;
+  const [editing, setEditing] = useState(false);
+  const edit = (change: Parameters<typeof update>[1]) => update(row.externalId, change);
+  const internal = row.type === 'transfer';
+  const account = (id: number | null) => context.accounts.find(a => a.id === id)?.name ?? '账户未知';
+  const category = context.categories.find(c => c.id === row.categoryId)?.name ?? '分类未知';
+  const budget = context.budgets.find(b => b.id === row.budgetId)?.name ?? '不关联预算';
+  const unknown = { id: null, name: '未知' };
+  return (
+    <Card style={[s.card, row.included && s.highlight]}>
+      <View style={s.line}>
+        {!readOnly && (
+          <TouchableOpacity accessibilityRole="checkbox" accessibilityLabel={`选择${row.name || '草稿'}`}
+            accessibilityState={{ checked: row.included }} onPress={() => edit({ included: !row.included })} style={s.check}>
+            <Ionicons size={25} name={row.included ? 'checkbox' : 'square-outline'} color={theme.colors.primary} />
+          </TouchableOpacity>
+        )}
+        <View style={s.grow}>
+          <Text style={s.title}>{row.name || '名称未知'} · {row.amount || '金额未知'}</Text>
+          <Text style={s.hint}>{row.date || '日期未知'} {row.time || '时间未知'} · {row.type ? kinds[row.type] : '类型未知'}</Text>
+        </View>
+        {!readOnly && <Action title={editing ? '收起' : '编辑'} onPress={() => setEditing(!editing)} />}
       </View>
-
-      {/* Date and Time */}
-      <View style={styles.txRow}>
-        <View style={styles.txField}>
-          <Text style={styles.txFieldLabel}>日期</Text>
-          <TextInput
-            style={styles.txFieldInput}
-            value={t.date}
-            onChangeText={text => onUpdate({ date: text })}
-            placeholder="YYYY-MM-DD"
-          />
-        </View>
-        <View style={styles.txField}>
-          <Text style={styles.txFieldLabel}>时间</Text>
-          <TextInput
-            style={styles.txFieldInput}
-            value={t.time || ''}
-            onChangeText={text => onUpdate({ time: text })}
-            placeholder="HH:MM"
-          />
-        </View>
-      </View>
-
-      {/* Category - tap to cycle */}
-      <View style={styles.txField}>
-        <Text style={styles.txFieldLabel}>分类</Text>
-        <View style={styles.txChipRow}>
-          {typeCategories.map(cat => (
-            <TouchableOpacity
-              key={cat.id}
-              style={[styles.txChip, cat.id === t.categoryId && styles.txChipActive]}
-              onPress={() => onUpdate({ categoryId: cat.id })}
-            >
-              <Text style={[styles.txChipText, cat.id === t.categoryId && styles.txChipTextActive]}>
-                {cat.icon} {cat.name}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      </View>
-
-      {/* Account - tap to select */}
-      <View style={styles.txField}>
-        <Text style={styles.txFieldLabel}>账户</Text>
-        <View style={styles.txChipRow}>
-          {accounts.map(acc => (
-            <TouchableOpacity
-              key={acc.id}
-              style={[styles.txChip, acc.id === t.accountId && styles.txChipActive]}
-              onPress={() => onUpdate({ accountId: acc.id })}
-            >
-              <Text style={[styles.txChipText, acc.id === t.accountId && styles.txChipTextActive]}>
-                {acc.icon} {acc.name}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      </View>
-
-      {/* Budget warning */}
-      {!t.budgetId && (
-        <View style={styles.txWarning}>
-          <Ionicons name="warning" size={12} color={theme.colors.warning} />
-          <Text style={styles.txWarningText}>未找到匹配预算</Text>
-        </View>
-      )}
-
-      {/* Optional metadata */}
-      {(t.paymentMethod || t.description) && (
-        <View style={styles.txMeta}>
-          {t.paymentMethod && <Text style={styles.txMetaText}>支付: {t.paymentMethod}</Text>}
-          {t.description && <Text style={styles.txMetaText}>备注: {t.description}</Text>}
-        </View>
+      <Text style={s.detail}>
+        {internal ? `${account(row.accountId)} → ${account(row.toAccountId)} · 手续费 ${row.fee || '0'}`
+          : `${category} · ${account(row.accountId)} · ${budget}`}
+        {'\n'}支付方式：{row.paymentMethod ?? '未知'}{row.description ? ` · ${row.description}` : ''}
+      </Text>
+      {!!duplicate && <Text style={s.error}>疑似重复：{duplicate}，请核实是否为不同交易。</Text>}
+      {transfer && <Text style={s.notice}>可能是本人账户间转账，请核对两端，避免将一笔转账重复记为收支。</Text>}
+      {!!error && <Text style={s.error}>{error}</Text>}
+      {editing && !readOnly && (
+        <>
+          <Choices label="交易类型" value={row.type}
+            choices={(Object.keys(kinds) as (keyof typeof kinds)[]).map(id => ({ id, name: kinds[id] }))}
+            select={type => edit({ type })} />
+          <View style={s.line}>
+            <Field label="名称" value={row.name} onChange={name => edit({ name })} />
+            <Field label="金额" value={row.amount} numeric onChange={amount => edit({ amount })} />
+          </View>
+          <View style={s.line}>
+            <Field label="日期" value={row.date} hint="YYYY-MM-DD" onChange={date => edit({ date })} />
+            <Field label="时间（可选）" value={row.time} hint="HH:MM" onChange={time => edit({ time })} />
+          </View>
+          {!internal && <Choices label="分类（必选）" value={row.categoryId}
+            choices={[unknown, ...context.categories.filter(c => c.type === row.type)]}
+            select={categoryId => edit({ categoryId })} />}
+          <Choices label={internal ? '转出账户' : '记账账户（可选）'} value={row.accountId}
+            choices={[unknown, ...context.accounts]} select={accountId => edit({ accountId })} />
+          {internal ? (
+            <>
+              <Choices label="转入账户" value={row.toAccountId}
+                choices={[unknown, ...context.accounts.filter(a => a.id !== row.accountId)]}
+                select={toAccountId => edit({ toAccountId })} />
+              <Field label="手续费（可选）" value={row.fee} hint="0" numeric onChange={fee => edit({ fee })} />
+            </>
+          ) : (
+            <Choices label="预算（按日期、分类和账户匹配）" value={row.budgetId}
+              choices={[{ id: null, name: '不关联' }, ...matchingBudgets(row, context)]}
+              select={budgetId => edit({ budgetId })} />
+          )}
+          <Choices<string | null> label="支付方式（可选）" value={row.paymentMethod}
+            choices={[unknown, ...PAYMENT_METHODS.map(id => ({ id, name: id }))]}
+            select={paymentMethod => edit({ paymentMethod })} />
+          <Field label="备注" value={row.description} hint="可选" onChange={description => edit({ description })} />
+        </>
       )}
     </Card>
   );
-});
+}
 
-const styles = StyleSheet.create({
-  content: {
-    flex: 1,
-    padding: theme.spacing.md,
-  },
-  centerContent: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: theme.spacing.xl,
-    gap: 12,
-  },
-  pickButton: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 32,
-    borderRadius: theme.borderRadius.lg,
-    borderWidth: 2,
-    borderColor: theme.colors.primary,
-    borderStyle: 'dashed',
-    backgroundColor: theme.colors.primary + '08',
-    margin: 8,
-  },
-  pickButtonText: {
-    fontSize: theme.fontSize.lg,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.primary,
-    marginTop: 8,
-  },
-  pickButtonHint: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.textSecondary,
-    marginTop: 4,
-  },
-  previewCard: {
-    padding: 12,
-    margin: 8,
-  },
-  previewTitle: {
-    fontSize: theme.fontSize.md,
-    fontWeight: theme.fontWeight.semibold,
-    marginBottom: 8,
-  },
-  previewScroll: {
-    marginBottom: 12,
-  },
-  previewImage: {
-    width: 80,
-    height: 120,
-    borderRadius: theme.borderRadius.sm,
-    marginRight: 8,
-  },
-  analyzeButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: theme.colors.primary,
-    paddingVertical: 12,
-    borderRadius: theme.borderRadius.sm,
-  },
-  analyzeButtonText: {
-    color: theme.colors.white,
-    fontSize: theme.fontSize.md,
-    fontWeight: theme.fontWeight.semibold,
-  },
-  errorCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 12,
-    margin: 8,
-    backgroundColor: theme.colors.danger + '10',
-  },
-  errorText: {
-    color: theme.colors.danger,
-    fontSize: theme.fontSize.sm,
-    flex: 1,
-  },
+function SelectImages({ state }: { state: ImportState }) {
+  const { provider, images, reviews } = state;
+  return (
+    <>
+      <Card style={s.card}>
+        <Text style={s.title}>账单截图识别</Text>
+        <Text style={s.detail}>请先遮盖卡号、证件号和无关信息。选图后可预览，确认发送前图片留在本机。</Text>
+        <Action title={images.length ? '重新选择截图' : '选择账单截图'} onPress={state.pickImages} />
+        <Text style={s.hint}>JPEG、PNG 或 WebP，每次最多 6 张、共 15 MB。</Text>
+        {!!images.length && (
+          <>
+            <ScrollView horizontal>
+              {images.map((uri, index) => <Image key={index} source={{ uri }} style={s.image} />)}
+            </ScrollView>
+            <Action title="移除图片" onPress={state.clearImages} />
+          </>
+        )}
+      </Card>
+      <Card style={s.card}>
+        <Text style={s.title}>接收方</Text>
+        <Text selectable style={s.detail}>{provider
+          ? `${provider.name} · ${provider.imageModelName}\n${provider.baseUrl}/chat/completions`
+          : '尚无可用的视觉模型，请配置密钥并选择「用于图片」。'}</Text>
+        <Action title="AI 配置" onPress={() => router.push('/settings/ai-config')} />
+        {!!images.length && (
+          <>
+            <Text style={s.detail}>
+              将发送所选 {images.length} 张完整图片和启用的分类名称、类型。服务商可能留存内容并收费，请确认已了解其隐私政策。识别结果将作为可编辑草稿保存在本机，草稿不含原图或密钥。确认入账后才会写入账本。
+            </Text>
+            <Action primary disabled={!provider} title={`同意并发送 ${images.length} 张图片`} onPress={state.sendImages} />
+          </>
+        )}
+      </Card>
+      {!!reviews.length && <Action title={`返回待审核草稿（${reviews.length}）`} onPress={() => {
+        state.clearImages();
+        state.setStep('review');
+      }} />}
+    </>
+  );
+}
 
-  // Chat UI
-  chatContainer: {
-    flex: 1,
-    backgroundColor: theme.colors.surfaceDark,
-  },
-  chatScroll: { flex: 1 },
-  chatContent: { padding: 12, paddingBottom: 20 },
-  chatRowUser: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    marginBottom: 12,
-    gap: 8,
-  },
-  chatRowAI: {
-    flexDirection: 'row',
-    justifyContent: 'flex-start',
-    marginBottom: 12,
-    gap: 8,
-  },
-  chatAvatarUser: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: theme.colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  chatAvatarAI: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: theme.colors.secondary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  chatBubbleUser: {
-    maxWidth: '75%',
-    backgroundColor: theme.colors.primary,
-    borderRadius: 16,
-    borderTopRightRadius: 4,
-    padding: 12,
-  },
-  chatBubbleUserText: {
-    color: theme.colors.white,
-    fontSize: theme.fontSize.sm,
-    marginBottom: 8,
-  },
-  chatImageRow: { marginTop: 4 },
-  chatImage: {
-    width: 60,
-    height: 90,
-    borderRadius: 8,
-    marginRight: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.3)',
-  },
-  chatBubbleAI: {
-    maxWidth: '80%',
-    backgroundColor: theme.colors.surface,
-    borderRadius: 16,
-    borderTopLeftRadius: 4,
-    padding: 12,
-    minHeight: 40,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  chatThinkingBubble: {
-    maxWidth: '80%',
-    backgroundColor: theme.colors.surfaceDark,
-    borderRadius: 16,
-    borderTopLeftRadius: 4,
-    padding: 10,
-    borderLeftWidth: 3,
-    borderLeftColor: theme.colors.textTertiary,
-  },
-  thinkingLabel: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginBottom: 4,
-  },
-  thinkingLabelText: {
-    fontSize: theme.fontSize.xs,
-    color: theme.colors.textSecondary,
-    fontWeight: theme.fontWeight.medium,
-  },
-  chatThinkingText: {
-    fontSize: theme.fontSize.xs,
-    color: theme.colors.textSecondary,
-    fontStyle: 'italic',
-  },
-  chatAIText: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.text,
-    lineHeight: 20,
-    fontFamily: 'monospace',
-  },
-  chatWaiting: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  chatWaitingText: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.textSecondary,
-  },
+export function ImageImport({ onSubmit }: { onSubmit: () => void }) {
+  const state = useImageImport();
+  const { step, reviews, selected, error, message, setStep } = state;
+  const review = step === 'review';
+  const canSubmit = !!selected.length && !selected.some(r => r.error) && !state.saveError;
+  return (
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.body}>
+      {!!error && <Card style={s.card}><Text style={s.error}>{error}</Text></Card>}
+      {step === 'loading' && (error ? <Action title="重新读取" onPress={state.reload} /> : <ActivityIndicator />)}
+      {step === 'select' && <SelectImages state={state} />}
+      {(step === 'analyzing' || step === 'importing') && (
+        <Card style={s.card}>
+          <ActivityIndicator color={theme.colors.primary} />
+          <Text style={s.title}>{step === 'analyzing' ? state.status : `入账中 ${state.progress}/${selected.length}`}</Text>
+          {step === 'analyzing' && (
+            <>
+              {!!state.preview && <Text style={s.detail}>{state.preview}</Text>}
+              <Action title="停止识别" onPress={state.cancelRequest} />
+              <Text style={s.hint}>停止后无法撤回已发送的内容。</Text>
+            </>
+          )}
+        </Card>
+      )}
+      {(review || step === 'confirm' || step === 'discard') && (
+        <>
+          <Card style={s.card}>
+            <Text style={s.title}>{review ? `待审核 ${reviews.length} 笔 · 已选 ${selected.length} 笔`
+              : step === 'confirm' ? `最后核对 ${selected.length} 笔` : `删除 ${selected.length} 笔本地草稿？`}</Text>
+            {review && !!message && <Text style={s.detail}>{message}</Text>}
+            {state.saveError && <Action danger title="草稿保存失败，点击重试" onPress={state.retrySave} />}
+            {review ? (
+              <>
+                <Text style={s.hint}>
+                  修改自动保存在本机。请核对分类、账户及支付方式，可能已应用默认设置或商户规则。预算可选；时间留空按当地 12:00 入账。
+                </Text>
+                <View style={s.wrap}>
+                  <Action title="选中无异常项" onPress={() => state.selectSafe(true)} />
+                  <Action title="取消全选" onPress={() => state.selectSafe(false)} />
+                  <Action title="追加截图" onPress={() => setStep('select')} />
+                </View>
+              </>
+            ) : (
+              <Text style={s.detail}>{step === 'discard' ? '删除后无法恢复，已入账的交易不受影响。'
+                : `其中 ${selected.filter(r => r.duplicate).length} 笔疑似重复，${selected.filter(r => r.transfer).length} 笔可能为转账。确认后将全部入账。`}</Text>
+            )}
+          </Card>
+          {(review ? reviews : selected).map(r => (
+            <DraftCard key={r.row.externalId} review={r} context={state.context} update={state.update} readOnly={!review} />
+          ))}
+          {review ? (
+            <>
+              <Action primary title={`核对选中记录（${selected.length}）`} disabled={!canSubmit} onPress={() => setStep('confirm')} />
+              <Action danger title="删除选中草稿" disabled={!selected.length} onPress={() => setStep('discard')} />
+            </>
+          ) : (
+            <>
+              <Action title="返回修改" onPress={() => setStep('review')} />
+              {step === 'discard' ? <Action danger title="确认删除草稿" onPress={state.discard} />
+                : <Action primary disabled={!canSubmit} title="已核对，确认入账" onPress={state.confirm} />}
+            </>
+          )}
+        </>
+      )}
+      {step === 'done' && (
+        <Card style={s.card}>
+          <Text style={s.title}>{message}</Text>
+          <Action primary title="完成" onPress={onSubmit} />
+          <Action title="继续导入" onPress={() => setStep('select')} />
+        </Card>
+      )}
+    </ScrollView>
+  );
+}
 
-  // Summary card
-  summaryCard: {
-    padding: 12,
-    margin: 8,
-    marginBottom: 4,
-  },
-  summaryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  summaryText: {
-    fontSize: theme.fontSize.md,
-    fontWeight: theme.fontWeight.medium,
-    color: theme.colors.text,
-  },
-  selectAllText: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.primary,
-    fontWeight: theme.fontWeight.medium,
-  },
-  budgetWarning: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 6,
-    marginTop: 8,
-    padding: 8,
-    backgroundColor: theme.colors.warning + '15',
-    borderRadius: theme.borderRadius.sm,
-  },
-  budgetWarningText: {
-    fontSize: theme.fontSize.xs,
-    color: theme.colors.warning,
-    flex: 1,
-    lineHeight: 16,
-  },
-
-  // Transaction card
-  txCard: {
-    padding: 12,
-    margin: 8,
-    marginBottom: 4,
-  },
-  txCardExcluded: {
-    opacity: 0.5,
-  },
-  txCardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  txCheckbox: {
-    padding: 2,
-  },
-  txTypeBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: theme.borderRadius.sm,
-  },
-  txIncomeBadge: {
-    backgroundColor: theme.colors.income,
-  },
-  txExpenseBadge: {
-    backgroundColor: theme.colors.expense,
-  },
-  txTypeBadgeText: {
-    color: theme.colors.white,
-    fontSize: theme.fontSize.xs,
-    fontWeight: theme.fontWeight.semibold,
-  },
-  txNameInput: {
-    fontSize: theme.fontSize.md,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.text,
-    padding: 8,
-    borderWidth: 1,
-    borderColor: theme.colors.borderLight,
-    borderRadius: theme.borderRadius.sm,
-    marginBottom: 8,
-  },
-  txAmountRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    marginBottom: 8,
-  },
-  txCurrencySign: {
-    fontSize: theme.fontSize.lg,
-    color: theme.colors.textSecondary,
-    marginRight: 4,
-  },
-  txAmountInput: {
-    flex: 1,
-    fontSize: theme.fontSize.xxl,
-    fontWeight: theme.fontWeight.bold,
-    color: theme.colors.text,
-    padding: 4,
-  },
-  txRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 8,
-  },
-  txField: {
-    flex: 1,
-    marginBottom: 8,
-  },
-  txFieldLabel: {
-    fontSize: theme.fontSize.xs,
-    color: theme.colors.textSecondary,
-    marginBottom: 4,
-  },
-  txFieldInput: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.text,
-    padding: 6,
-    borderWidth: 1,
-    borderColor: theme.colors.borderLight,
-    borderRadius: theme.borderRadius.sm,
-  },
-  txChipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 4,
-  },
-  txChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: theme.borderRadius.sm,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface,
-  },
-  txChipActive: {
-    borderColor: theme.colors.primary,
-    backgroundColor: theme.colors.primary + '15',
-  },
-  txChipText: {
-    fontSize: theme.fontSize.xs,
-    color: theme.colors.textSecondary,
-  },
-  txChipTextActive: {
-    color: theme.colors.primary,
-    fontWeight: theme.fontWeight.medium,
-  },
-  txWarning: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingTop: 4,
-  },
-  txWarningText: {
-    fontSize: theme.fontSize.xs,
-    color: theme.colors.warning,
-  },
-  txMeta: {
-    marginTop: 4,
-    paddingTop: 4,
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.borderLight,
-  },
-  txMetaText: {
-    fontSize: theme.fontSize.xs,
-    color: theme.colors.textTertiary,
-    marginTop: 2,
-  },
-
-  // Done screen
-  doneContainer: {
-    alignItems: 'center',
-    padding: 32,
-    gap: 8,
-  },
-  doneText: {
-    fontSize: theme.fontSize.xl,
-    fontWeight: theme.fontWeight.bold,
-    color: theme.colors.text,
-    marginTop: 8,
-  },
-  doneSubtext: {
-    fontSize: theme.fontSize.md,
-    color: theme.colors.textSecondary,
-  },
-  failuresCard: {
-    padding: 12,
-    margin: 8,
-    backgroundColor: theme.colors.danger + '10',
-  },
-  failuresTitle: {
-    fontSize: theme.fontSize.sm,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.danger,
-    marginBottom: 8,
-  },
-  failureRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 6,
-    marginBottom: 4,
-  },
-  failureText: {
-    fontSize: theme.fontSize.xs,
-    color: theme.colors.text,
-    flex: 1,
-  },
-
-  // Action buttons
-  actionRow: {
-    flexDirection: 'row',
-    gap: 12,
-    padding: 8,
-    marginTop: 8,
-  },
-  primaryButton: {
-    flex: 1,
-    backgroundColor: theme.colors.primary,
-    paddingVertical: 14,
-    borderRadius: theme.borderRadius.sm,
-    alignItems: 'center',
-  },
-  primaryButtonText: {
-    color: theme.colors.white,
-    fontSize: theme.fontSize.md,
-    fontWeight: theme.fontWeight.semibold,
-  },
-  secondaryButton: {
-    flex: 1,
-    backgroundColor: theme.colors.surfaceDark,
-    paddingVertical: 14,
-    borderRadius: theme.borderRadius.sm,
-    alignItems: 'center',
-  },
-  secondaryButtonText: {
-    color: theme.colors.textSecondary,
-    fontSize: theme.fontSize.md,
-    fontWeight: theme.fontWeight.medium,
-  },
-  disabledButton: {
-    opacity: 0.5,
-  },
-  analyzingText: {
-    fontSize: theme.fontSize.lg,
-    fontWeight: theme.fontWeight.semibold,
-    color: theme.colors.text,
-  },
-  analyzingSubtext: {
-    fontSize: theme.fontSize.md,
-    color: theme.colors.textSecondary,
-  },
+const s = StyleSheet.create({
+  body: { gap: 12, paddingVertical: 8, paddingBottom: 70 },
+  card: { padding: 14, gap: 10, borderWidth: 1, borderColor: theme.colors.borderLight },
+  highlight: { borderColor: theme.colors.primary },
+  title: { fontSize: theme.fontSize.md, fontWeight: '600', color: theme.colors.text },
+  detail: { fontSize: theme.fontSize.sm, lineHeight: 21, color: theme.colors.text },
+  hint: { fontSize: theme.fontSize.xs, lineHeight: 18, color: theme.colors.textSecondary },
+  notice: { fontSize: theme.fontSize.sm, lineHeight: 20, color: theme.colors.primary },
+  line: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  grow: { flex: 1 },
+  field: { flexGrow: 1, flexShrink: 1, gap: 4 },
+  input: { fontSize: theme.fontSize.sm, color: theme.colors.text, borderRadius: 8, padding: 9, borderWidth: 1, borderColor: theme.colors.border },
+  action: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, minHeight: 42, borderRadius: 8, backgroundColor: theme.colors.surfaceDark },
+  actionText: { color: theme.colors.primary, fontSize: theme.fontSize.sm, fontWeight: '600' },
+  disabled: { opacity: 0.45 },
+  image: { width: 100, height: 150, marginRight: 8, borderRadius: 6, resizeMode: 'contain' },
+  check: { paddingVertical: 8, paddingRight: 4 },
+  chip: { borderRadius: 8, paddingVertical: 8, paddingHorizontal: 10, backgroundColor: theme.colors.surfaceDark },
+  chipText: { color: theme.colors.text, fontSize: theme.fontSize.sm },
+  primary: { backgroundColor: theme.colors.primary },
+  white: { color: theme.colors.white },
+  error: { color: theme.colors.danger, fontSize: theme.fontSize.sm, lineHeight: 20 },
 });

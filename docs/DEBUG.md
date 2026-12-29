@@ -112,17 +112,26 @@ needs the re-export.
 
 ## Web 模式 (LAN access) end-to-end test
 
-1. App on phone: Settings → **Web 模式** → flip the switch
-2. Phone shows: URL (e.g. `http://192.168.x.x:8080/?token=1234`), QR code, active connection count
+1. Android: 选项 → 设置 → **Web 模式** → flip the switch
+2. Phone shows a session URL (`http://<phone-ip>:8080/#token=<token>`), QR code and connection count. Use only a trusted LAN: HTTP is unencrypted.
 3. PC browser: open that URL (or scan QR). Same Wi-Fi required.
-4. Browser fetches data, edits, etc. — changes go through REST → phone's SQLite → both sides see updates
+4. Edit a synthetic record, reopen the page on the phone and compare. Refresh the browser after edits on the phone.
 5. If you toggle the switch off, the server stops. Browser shows 401s / network errors.
-6. If the app backgrounds for >5 min, server auto-stops; foregrounding restarts it (see `useWebServerLifecycle`).
+6. After five minutes in the background the app attempts shutdown. If timers are suspended, it checks on resume. Sharing requires a manual restart.
 
 ### Web mode gotchas
-- **URL is one-shot**: each toggle generates a fresh PIN. Bookmark → 401 next time.
-- **401 Unauthorized** on `/api/*` means the bundle is calling without the `?token=` query param (or the bundle is stale — Ctrl+Shift+R).
+- Each session gets a new token. The browser removes the fragment and stores the token in tab-scoped `sessionStorage`.
+- **401 Unauthorized**: check the `Authorization: Bearer` header without copying its value to logs. Query parameters are ignored. Check that `/api/health` reports schema version 6 with valid authorization.
+- Close sharing before testing restore. Use disposable fixtures. Ensure that an invalid file leaves the ledger intact and a successful restore retains a recovery copy. Local notes, preferences, chats, drafts and keys live outside the SQLite file.
 - **Blank page with `Cannot find native module 'ExpoSQLite'`** means the web bundle was built without the metro alias — see "Web bundle must not include expo-sqlite" below.
+
+## Android UI and upgrade checks
+
+1. Open 首页 and check the weekday labels and the right edges of the three most recent amounts. Move the companion to each edge. The amounts should stay in place.
+2. Tap the companion for the secretary. Hold for about half a second and release for settings. Hold still for 1.5 seconds for the dance. With reduced motion enabled the group should appear as a still image.
+3. Under 添加, check the four funding choices, payment grid and Sunday-first Android calendar. Verify the active bank fallback and an explicitly saved unknown account separately.
+4. Open 选项 → 设置 → 高级工具 → SQL 终端. Run `PRAGMA table_info(transactions);` and check the 17 fields, including `paymentMethod`, `fee` and `toAccountId`. Check both `ledger_activity` and `budget_revisions` in 表清单. A version number alone cannot verify a migration.
+5. On a disposable ledger, compare row counts and run `SELECT * FROM pragma_quick_check;` after upgrade and after another cold start. Do not edit version markers by hand. Use synthetic data for screenshots and keep tokens, recovery files and private data out of Git.
 
 ## What NOT to forget (frequent foot-guns)
 
@@ -140,7 +149,7 @@ Three rules to keep it out:
 Remove-Item android\app\src\main\assets\web -Recurse -Force
 Copy-Item dist android\app\src\main\assets\web -Recurse -Force
 ```
-Or just delete `android\app\src\main\assets\web` and let the build repopulate it.
+Alternatively, run `npx expo export --platform web --output-dir android/app/src/main/assets/web` before building.
 
 ### `expo-sqlite` / RN version drift
 The bundled `react-native-svg` version must match your RN version. As of writing:
@@ -159,6 +168,6 @@ If you ever upgrade RN, also pin svg to a version released at the same time.
 | `ninja: error: mkdir(...): No such file or directory` during C++ build | Project path too long (250 char limit) | Move project to a short path, wipe `.cxx` |
 | `no member named 'StyleSizeLength' in namespace 'facebook::yoga'` | `react-native-svg` too new for RN | Pin to RN-matched version |
 | `Cannot find native module 'ExpoSQLite'` in web mode | Web bundle leaked `expo-sqlite` | Check metro alias, platform-specific files |
-| 401 on all `/api/*` in browser | Browser URL missing `?token=` | Re-open URL from phone (it has the token) |
+| 401 on all `/api/*` in browser | Missing or expired session | Re-open the current full URL from the phone |
 | Hot reload not picking up changes | Metro cached old bundle | Press `r` in Metro, or shake phone → Reload |
 | `adb: no devices/emulators found` | USB cable data lines, or no USB debugging | Try different cable, enable Developer options + USB debugging on phone |

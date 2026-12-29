@@ -1,14 +1,14 @@
 import React, { useCallback, memo } from 'react';
-import { StyleSheet, View, ScrollView } from 'react-native';
+import { StyleSheet, View, TextInput } from 'react-native';
 import { useBudgetEditForm } from '@/hooks/useBudgetEditForm';
 import {
   FormCard,
   AmountInput,
   CategoryInput,
-  PeriodSelector,
   SubmitButton,
 } from '@/components/ui/form';
-import { TextInput } from 'react-native';
+import { BudgetPeriodInput } from './BudgetPeriodInput';
+import { formatCurrency } from '@/utils/format';
 import { Text } from '@/components/base/Text';
 import type { Budget } from '@/services/database/schemas/Budget';
 import theme from '@/theme';
@@ -25,6 +25,8 @@ export const BudgetEdit = memo(function BudgetEdit({ budget, onSave }: BudgetEdi
     amount,
     selectedCategory,
     period,
+    date,
+    setDate,
     isLoading,
     setName,
     setDescription,
@@ -39,7 +41,7 @@ export const BudgetEdit = memo(function BudgetEdit({ budget, onSave }: BudgetEdi
   }, [submit]);
 
   return (
-    <ScrollView style={styles.container}>
+    <View style={styles.container}>
       <FormCard>
         <View style={styles.row}>
           <Text style={styles.label}>预算名称</Text>
@@ -58,6 +60,9 @@ export const BudgetEdit = memo(function BudgetEdit({ budget, onSave }: BudgetEdi
           value={amount}
           onChange={setAmount}
         />
+        <Text style={styles.hint}>
+          原始预算 {budget.originalAmount == null ? '未记录' : formatCurrency(budget.originalAmount)}，修改金额后会自动记录调整历史。
+        </Text>
       </FormCard>
 
       <FormCard>
@@ -68,10 +73,7 @@ export const BudgetEdit = memo(function BudgetEdit({ budget, onSave }: BudgetEdi
       </FormCard>
 
       <FormCard>
-        <PeriodSelector
-          value={period}
-          onChange={setPeriod}
-        />
+        <BudgetPeriodInput date={date} setDate={setDate} period={period} setPeriod={setPeriod} />
       </FormCard>
 
       <FormCard>
@@ -91,7 +93,7 @@ export const BudgetEdit = memo(function BudgetEdit({ budget, onSave }: BudgetEdi
         onPress={handleSubmit}
         loading={isLoading}
       />
-    </ScrollView>
+    </View>
   );
 });
 
@@ -99,8 +101,12 @@ BudgetEdit.displayName = 'BudgetEdit';
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
-    padding: theme.spacing.md,
+    paddingVertical: theme.spacing.md,
+  },
+  hint: {
+    color: theme.colors.textSecondary,
+    fontSize: theme.fontSize.sm,
+    marginTop: theme.spacing.sm,
   },
   row: {
     flexDirection: 'row',

@@ -111,11 +111,9 @@ export class GoalRepository implements BaseRepository<Goal> {
   }
 
   async updateProgress(id: number, currentAmount: number): Promise<boolean> {
-    const result = await this.db.executeQuery(
-      GoalQueries.UPDATE_PROGRESS,
-      [currentAmount, id]
-    );
-    return (result.changes ?? 0) > 0;
+    const goal = await this.findById(id);
+    if (!goal) return false;
+    return this.update(id, { currentAmount, isCompleted: currentAmount >= goal.targetAmount });
   }
 
   async addToProgress(id: number, amount: number): Promise<boolean> {

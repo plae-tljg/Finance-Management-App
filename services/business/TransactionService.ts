@@ -2,6 +2,8 @@ import { TransactionRepository } from '../database/repositories/TransactionRepos
 import type { Transaction } from '../database/schemas/Transaction';
 import { DatabaseServiceType } from '../database/DatabaseService';
 import { createServiceCache } from './serviceCache';
+import { parseTransactionDate, sameMonth } from '@/utils/transactionDate';
+import { validateEntry } from './ledger';
 
 function createTransactionService(databaseService: DatabaseServiceType) {
   const repository = new TransactionRepository(databaseService);
@@ -15,10 +17,19 @@ function createTransactionService(databaseService: DatabaseServiceType) {
   };
   
   const createTransaction = async (transaction: Omit<Transaction, 'id' | 'createdAt' | 'updatedAt'>) => {
+    validateEntry(transaction);
     return await repository.create(transaction);
   };
   
   const updateTransaction = async (id: number, transaction: Partial<Transaction>) => {
+    // Do not revalidate unrelated fields when correcting a legacy name/note.
+    if (Object.keys(transaction).some(k => !['name', 'description', 'paymentMethod'].includes(k))) {
+      const existing = await repository.findById(id);
+      if (!existing) return false;
+      validateEntry({ ...existing, ...transaction });
+    } else if (transaction.name !== undefined && !transaction.name.trim()) {
+      throw new Error('请填写交易名称');
+    }
     return await repository.update(id, transaction);
   };
   
@@ -42,7 +53,6 @@ function createTransactionService(databaseService: DatabaseServiceType) {
     try {
       console.log('开始获取交易记录...');
       const transactions = await repository.findAllWithCategory();
-      console.log('获取到的交易记录:', transactions);
       return transactions;
     } catch (error) {
       console.error('获取交易记录失败:', error);
@@ -75,16 +85,17 @@ function createTransactionService(databaseService: DatabaseServiceType) {
   };
 
   const getRecentTransactions = async (limit: number) => {
-    const transactions = await repository.findAllWithCategory();
-    return transactions.slice(0, limit);
+    return repository.findRecent(limit);
   };
 
   const getTransactionsByMonth = async (year: number, month: number): Promise<Transaction[]> => {
-    const allTransactions = await repository.findAll();
-    return allTransactions.filter(t => {
-      const date = new Date(t.date);
-      return date.getFullYear() === year && date.getMonth() + 1 === month;
-    });
+    // Include one adjacent day on each side for UTC offsets. The exact
+    // calendar month is local, including legacy spreadsheet timestamps.
+    const start = new Date(Date.UTC(year, month - 1, 0)).toISOString().slice(0, 10);
+    const end = new Date(Date.UTC(year, month, 2)).toISOString().slice(0, 10);
+    const target = new Date(year, month - 1, 1);
+    const rows = await repository.findByDateRange(start, end);
+    return rows.filter(t => sameMonth(parseTransactionDate(t.date), target));
   };
 
   const getTransactionsByAccountId = async (accountId: number): Promise<Transaction[]> => {
@@ -92,11 +103,8 @@ function createTransactionService(databaseService: DatabaseServiceType) {
   };
 
   const getTransactionsByMonthAndAccount = async (year: number, month: number, accountId: number): Promise<Transaction[]> => {
-    const allTransactions = await repository.findByAccountId(accountId);
-    return allTransactions.filter(t => {
-      const date = new Date(t.date);
-      return date.getFullYear() === year && date.getMonth() + 1 === month;
-    });
+    const rows = await getTransactionsByMonth(year, month);
+    return rows.filter(t => t.accountId === accountId || t.toAccountId === accountId);
   };
 
   return {

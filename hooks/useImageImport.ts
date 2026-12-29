@@ -1,259 +1,202 @@
-import { useState, useCallback } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
+import { useDatabaseSetup } from './useDatabaseSetup';
 import { useTransactionService } from '@/services/business/TransactionService';
 import { useBudgetService } from '@/services/business/BudgetService';
 import { useAccountService } from '@/services/business/AccountService';
 import { useCategoryService } from '@/services/business/CategoryService';
-import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
-import { getDefaultProvider } from '@/utils/aiStorage';
-import { extractTransactionsFromImages, ExtractedTransaction } from '@/services/business/AIService';
-import type { Category } from '@/services/database/schemas/Category';
-import type { Account } from '@/services/database/schemas/Account';
+import { extractTransactionsFromImages } from '@/services/business/AIService';
+import { getPreferences } from '@/services/business/preferences';
+import { importSelected, restoreDrafts, saveDrafts } from '@/services/business/importDrafts';
+import {
+  DraftEdit, editDraft, ImportContext, ImportDraft, indexLedger, makeDrafts, reviewDrafts,
+} from '@/services/business/importReview';
+import { generateId, getImageProvider, AIProvider } from '@/utils/aiStorage';
 
-export interface EditableTransaction extends ExtractedTransaction {
-  categoryId: number;
-  accountId: number;
-  budgetId: number | null;
-  budgetName?: string;
-  included: boolean;
-  importError?: string;
-}
+export type ImportStep = 'loading' | 'select' | 'analyzing' | 'review' | 'confirm' | 'discard' | 'importing' | 'done';
+const empty: ImportContext = { categories: [], accounts: [], budgets: [], ledger: [] };
 
-export type ImportStep = 'select' | 'analyzing' | 'review' | 'importing' | 'done';
+export function useImageImport() {
+  const { isReady, databaseService, error: databaseError, retry } = useDatabaseSetup();
+  const transactions = useTransactionService(databaseService);
+  const budgets = useBudgetService(databaseService);
+  const accounts = useAccountService(databaseService);
+  const categories = useCategoryService(databaseService);
+  const [context, setContext] = useState<ImportContext>(empty);
+  const [step, setStep] = useState<ImportStep>('loading');
+  const [images, setImages] = useState<string[]>([]);
+  const [provider, setProvider] = useState<AIProvider | null>(null);
+  const [rows, setRows] = useState<ImportDraft[]>([]);
+  const current = useRef<ImportDraft[]>([]);
+  const [progress, setProgress] = useState(0);
+  const [status, setStatus] = useState('');
+  const [preview, setPreview] = useState('');
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [saveError, setSaveError] = useState(false);
+  const loadVersion = useRef(0);
+  const running = useRef(false);
+  const request = useRef<AbortController | null>(null);
+  const ledgerIndex = useMemo(() => indexLedger(context.ledger), [context.ledger]);
+  const reviews = useMemo(() => reviewDrafts(rows, context, ledgerIndex), [rows, context, ledgerIndex]);
+  const selected = reviews.filter(r => r.row.included);
 
-export function useImageImport(options: { onSuccess?: () => void } = {}) {
-  const { onSuccess } = options;
-  const { isReady, databaseService } = useDatabaseSetup();
-  const transactionService = useTransactionService(databaseService);
-  const budgetService = useBudgetService(databaseService);
-  const accountService = useAccountService(databaseService);
-  const categoryService = useCategoryService(databaseService);
+  const loadContext = useCallback(async (): Promise<ImportContext> => {
+    const [active, available, all, ledger] = await Promise.all([
+      categories.getActiveCategories(), accounts.getActiveAccounts(), budgets.getBudgets(), transactions.getTransactions(),
+    ]);
+    return { categories: active, accounts: available, budgets: all, ledger };
+  }, [categories, accounts, budgets, transactions]);
 
-  const [step, setStep] = useState<ImportStep>('select');
-  const [selectedImages, setSelectedImages] = useState<string[]>([]);
-  const [extractedTransactions, setExtractedTransactions] = useState<EditableTransaction[]>([]);
-  const [importProgress, setImportProgress] = useState({ current: 0, total: 0 });
-  const [importFailures, setImportFailures] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [thinkingText, setThinkingText] = useState('');
-  const [responseText, setResponseText] = useState('');
-
-  const pickImages = useCallback(async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsMultipleSelection: true,
-      quality: 0.8,
-    });
-
-    if (!result.canceled && result.assets.length > 0) {
-      setSelectedImages(result.assets.map(a => a.uri));
-      setError(null);
-    }
+  const showRows = useCallback((next: ImportDraft[]) => {
+    current.current = next;
+    setRows(next);
   }, []);
 
-  const analyzeImages = useCallback(async () => {
-    if (selectedImages.length === 0) return;
+  const reload = useCallback(() => {
+    if (!isReady) return;
+    const version = ++loadVersion.current;
+    setStep('loading');
+    setError('');
+    setMessage('');
+    setProvider(null);
+    // A missing key or unavailable secure store must not block local review.
+    getImageProvider().then(p => {
+      if (loadVersion.current === version) setProvider(p);
+    }).catch(() => {
+      if (loadVersion.current === version) setError('读取视觉模型失败，请检查 AI 配置和设备安全存储。');
+    });
+    restoreDrafts(loadContext).then(({ rows: saved, context: loaded }) => {
+      if (loadVersion.current !== version) return;
+      setContext(loaded);
+      showRows(saved);
+      setSaveError(false);
+      setStep(saved.length ? 'review' : 'select');
+    }).catch(() => {
+      if (loadVersion.current === version) setError('无法读取草稿或账本，请重试。');
+    });
+  }, [isReady, loadContext, showRows]);
 
-    setStep('analyzing');
-    setError(null);
-    setThinkingText('');
-    setResponseText('');
+  useFocusEffect(useCallback(() => {
+    reload();
+    return () => {
+      loadVersion.current++;
+      request.current?.abort();
+    };
+  }, [reload]));
 
+  const persist = (next: ImportDraft[]) => {
+    showRows(next);
+    saveDrafts(next).then(() => setSaveError(false), () => setSaveError(true));
+  };
+
+  const pickImages = async () => {
     try {
-      const provider = await getDefaultProvider();
-      if (!provider) {
-        throw new Error('未配置 AI 服务商，请先在设置中添加');
-      }
-
-      const categories = await categoryService.getActiveCategories();
-      const accounts = await accountService.getAccounts();
-
-      const extracted = await extractTransactionsFromImages(
-        provider,
-        selectedImages,
-        (type, _chunk, fullText) => {
-          if (type === 'thinking') {
-            setThinkingText(fullText);
-          } else {
-            setResponseText(fullText);
-          }
-        }
-      );
-
-      if (extracted.length === 0) {
-        throw new Error('未能从图片中识别出任何交易记录');
-      }
-
-      // Sort by date+time descending (newest first)
-      const sorted = [...extracted].sort((a, b) => {
-        const dateA = `${a.date} ${a.time || '00:00'}`;
-        const dateB = `${b.date} ${b.time || '00:00'}`;
-        return dateB.localeCompare(dateA);
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'], allowsMultipleSelection: true, quality: 0.85, selectionLimit: 6,
       });
-
-      // Resolve category, account, budget for each extracted transaction
-      const editable: EditableTransaction[] = [];
-      for (const t of sorted) {
-        const categoryId = resolveCategoryId(t.categoryName, categories);
-        const accountId = resolveAccountId(t.paymentMethod, accounts);
-        const budgetResult = await resolveBudget(budgetService, categoryId, t.date);
-
-        editable.push({
-          ...t,
-          categoryId,
-          accountId,
-          budgetId: budgetResult?.id ?? null,
-          budgetName: budgetResult?.name,
-          included: budgetResult != null, // Only include if budget exists
-        });
+      if (result.canceled) return;
+      setImages([]);
+      if (result.assets.length > 6 || result.assets.reduce((sum, a) => sum + (a.fileSize || 0), 0) > 15 * 1024 * 1024) {
+        setError('请分批选择，每次最多 6 张、共 15 MB。');
+        return;
       }
+      setImages(result.assets.map(a => a.uri));
+      setError('');
+    } catch {
+      setError('无法打开图片，请检查相册权限。');
+    }
+  };
 
-      setExtractedTransactions(editable);
+  const sendImages = async () => {
+    if (step !== 'select' || running.current || !provider || !images.length) return;
+    running.current = true;
+    const version = loadVersion.current;
+    const controller = new AbortController();
+    request.current = controller;
+    setStep('analyzing');
+    setError('');
+    setMessage('');
+    setStatus('准备识别…');
+    setPreview('');
+    try {
+      const prefs = await getPreferences().catch(() => { throw new Error('无法读取记账偏好，请检查设置。'); });
+      // Use the exact endpoint and model displayed at consent time.
+      const extracted = await extractTransactionsFromImages(provider, images, context.categories,
+        (status, preview) => { setStatus(status); setPreview(preview ?? ''); }, controller);
+      if (controller.signal.aborted) throw new Error('识别已取消。');
+      if (!extracted.length) throw new Error('没有识别到交易，请核对图片。');
+      const drafts = makeDrafts(extracted, context, prefs, generateId());
+      persist([...current.current, ...drafts]);
+      setImages([]);
       setStep('review');
-    } catch (err: any) {
-      setError(err.message || '识别失败');
+      setMessage(`新增 ${drafts.length} 笔草稿，请核对。`);
+    } catch (err) {
+      if (loadVersion.current !== version) return;
+      setError(err instanceof Error ? err.message : '识别失败，请重试。');
       setStep('select');
+    } finally {
+      running.current = false;
+      request.current = null;
     }
-  }, [selectedImages, categoryService, accountService, budgetService]);
+  };
 
-  const updateTransaction = useCallback((index: number, updates: Partial<EditableTransaction>) => {
-    setExtractedTransactions(prev => {
-      const next = [...prev];
-      next[index] = { ...next[index], ...updates };
-      return next;
-    });
-  }, []);
+  const update = (id: string, change: DraftEdit) => {
+    if (step !== 'review' || running.current) return;
+    setMessage('');
+    persist(current.current.map(row => row.externalId === id ? editDraft(row, change, context) : row));
+  };
 
-  const toggleTransaction = useCallback((index: number) => {
-    setExtractedTransactions(prev => {
-      const next = [...prev];
-      next[index] = { ...next[index], included: !next[index].included };
-      return next;
-    });
-  }, []);
+  const selectSafe = (select: boolean) => {
+    persist(reviews.map(({ row, duplicate, transfer, error }) =>
+      ({ ...row, included: select && !duplicate && !transfer && !error })));
+  };
 
-  const toggleAll = useCallback((included: boolean) => {
-    setExtractedTransactions(prev => prev.map(t => ({ ...t, included })));
-  }, []);
+  const discard = async () => {
+    if (step !== 'discard' || running.current) return;
+    running.current = true;
+    try {
+      const next = rows.filter(row => !row.included);
+      await saveDrafts(next);
+      showRows(next);
+      setMessage('');
+      setError('');
+      setStep(next.length ? 'review' : 'select');
+    } catch {
+      setError('草稿删除失败，请重试。');
+    } finally {
+      running.current = false;
+    }
+  };
 
-  const importAll = useCallback(async (): Promise<{ success: number; failed: string[] }> => {
+  const confirm = async () => {
+    if (step !== 'confirm' || running.current || !selected.length || saveError || selected.some(r => r.error)) return;
+    running.current = true;
     setStep('importing');
-    const included = extractedTransactions.filter(t => t.included);
-    setImportProgress({ current: 0, total: included.length });
-    setImportFailures([]);
-
-    let successCount = 0;
-    const failures: string[] = [];
-
-    for (let i = 0; i < included.length; i++) {
-      const t = included[i];
-      try {
-        // Need a budget to import
-        if (!t.budgetId) {
-          failures.push(`${t.name} (${t.date}): 未找到匹配预算`);
-          setImportFailures([...failures]);
-          setImportProgress({ current: i + 1, total: included.length });
-          continue;
-        }
-
-        // Parse date with time
-        let transactionDate: Date;
-        if (t.time) {
-          transactionDate = new Date(`${t.date}T${t.time}:00`);
-        } else {
-          transactionDate = new Date(`${t.date}T12:00:00`);
-        }
-
-        const newTransaction = await transactionService.createTransaction({
-          name: t.name,
-          amount: t.amount,
-          categoryId: t.categoryId,
-          budgetId: t.budgetId,
-          accountId: t.accountId,
-          description: t.description || null,
-          date: transactionDate.toISOString(),
-          type: t.type,
-        });
-
-        if (newTransaction) {
-          const adjustment = t.type === 'income' ? t.amount : -t.amount;
-          await accountService.adjustAccountBalance(t.accountId, adjustment);
-          successCount++;
-        } else {
-          failures.push(`${t.name}: 创建失败`);
-        }
-      } catch (err: any) {
-        console.error(`导入交易失败: ${t.name}`, err);
-        failures.push(`${t.name}: ${err.message || '未知错误'}`);
-      }
-      setImportFailures([...failures]);
-      setImportProgress({ current: i + 1, total: included.length });
+    setProgress(0);
+    setError('');
+    try {
+      const result = await importSelected(rows, context, loadContext, transactions.createTransaction, setProgress);
+      showRows(result.rows);
+      setContext(result.context);
+      setMessage(result.message);
+      setStep(result.rows.length ? 'review' : 'done');
+    } catch {
+      setError('无法确认入账结果，请重新读取账本和草稿后再试。');
+      setStep('loading');
+    } finally {
+      running.current = false;
     }
-
-    setStep('done');
-    return { success: successCount, failed: failures };
-  }, [extractedTransactions, transactionService, accountService]);
-
-  const reset = useCallback(() => {
-    setStep('select');
-    setSelectedImages([]);
-    setExtractedTransactions([]);
-    setError(null);
-    setThinkingText('');
-    setResponseText('');
-    setImportProgress({ current: 0, total: 0 });
-    setImportFailures([]);
-  }, []);
+  };
 
   return {
-    step,
-    selectedImages,
-    extractedTransactions,
-    importProgress,
-    importFailures,
-    thinkingText,
-    responseText,
-    error,
-    pickImages,
-    analyzeImages,
-    updateTransaction,
-    toggleTransaction,
-    toggleAll,
-    importAll,
-    reset,
+    step, setStep, images, provider, reviews, selected, context, status, preview, progress, message,
+    error: databaseError ? '数据库初始化失败，请重试。' : error,
+    saveError, retrySave: () => persist(current.current),
+    reload: databaseError ? retry : reload,
+    pickImages, sendImages, cancelRequest: () => request.current?.abort(),
+    clearImages: () => { setImages([]); setError(''); },
+    update, selectSafe, confirm, discard,
   };
-}
-
-function resolveCategoryId(categoryName: string, categories: Category[]): number {
-  const match = categories.find(c => c.name === categoryName);
-  if (match) return match.id;
-  const fallback = categories.find(c => c.type === 'expense');
-  return fallback?.id ?? 1;
-}
-
-function resolveAccountId(paymentMethod: string | undefined, accounts: Account[]): number {
-  if (paymentMethod?.includes('支付宝') || paymentMethod?.includes('微信')) {
-    const wallet = accounts.find(a => a.type === 'digital_wallet');
-    return wallet?.id ?? accounts[0]?.id ?? 1;
-  }
-  return accounts[0]?.id ?? 1;
-}
-
-async function resolveBudget(
-  budgetService: ReturnType<typeof useBudgetService>,
-  categoryId: number,
-  dateStr: string
-): Promise<{ id: number; name: string } | null> {
-  try {
-    const date = new Date(dateStr);
-    const year = date.getFullYear();
-    const month = date.getMonth() + 1;
-    const budgets = await budgetService.getBudgetsByCategoryAndMonth(categoryId, year, month);
-    if (budgets.length > 0) {
-      return { id: budgets[0].id, name: budgets[0].name };
-    }
-    return null;
-  } catch {
-    return null;
-  }
 }

@@ -20,11 +20,12 @@ class WebServerModule(reactContext: ReactApplicationContext) :
         try {
             stopInternal()
             val portInt = if (port <= 0 || port > 65535) FinanceHttpServer.DEFAULT_PORT else port.toInt()
-            this.pin = if (pin.isNullOrEmpty()) null else pin
+            this.pin = java.util.UUID.randomUUID().toString().replace("-", "")
             server = FinanceHttpServer(reactApplicationContext, portInt, this.pin)
             val ip = server?.localIpAddress()
             val map: WritableMap = Arguments.createMap()
             map.putBoolean("running", server?.isRunning() == true)
+            map.putString("token", this.pin)
             map.putInt("port", portInt)
             map.putString("ipAddress", ip)
             map.putString("baseUrl", if (ip != null) "http://$ip:$portInt" else null)
@@ -49,6 +50,7 @@ class WebServerModule(reactContext: ReactApplicationContext) :
         val map: WritableMap = Arguments.createMap()
         val s = server
         map.putBoolean("running", s?.isRunning() == true)
+        map.putString("token", pin)
         map.putInt("port", s?.listeningPort ?: 0)
         map.putString("ipAddress", s?.localIpAddress())
         map.putInt("activeConnections", s?.activeConnectionCount() ?: 0)
@@ -84,6 +86,7 @@ class WebServerModule(reactContext: ReactApplicationContext) :
             // ignore
         }
         server = null
+        pin = null
     }
 
     override fun invalidate() {

@@ -3,8 +3,9 @@ import { View, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import { Text } from '@/components/base/Text';
 import { useBudgetService } from '@/services/business/BudgetService';
 import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
-import { LoadingView } from '@/components/base/LoadingView';
 import { ErrorView } from '@/components/base/ErrorView';
+import type { Budget } from '@/services/database/schemas/Budget';
+import { budgetDate, budgetRange } from '@/utils/budgetDates';
 
 interface BudgetSelectorProps {
   categoryId: number;
@@ -15,43 +16,28 @@ interface BudgetSelectorProps {
 
 export function BudgetSelector({ categoryId, onSelect, selectedId, date }: BudgetSelectorProps) {
   const { isReady, error, databaseService, retry } = useDatabaseSetup();
-  const [budgets, setBudgets] = React.useState<any[]>([]);
+  const [budgets, setBudgets] = React.useState<Budget[]>([]);
   const [isLoading, setIsLoading] = React.useState(true);
 
-  const budgetService = React.useMemo(
-    () => databaseService ? useBudgetService(databaseService) : null,
-    [databaseService]
-  );
+  const budgetService = useBudgetService(databaseService);
+  const day = date && budgetDate(date);
 
   React.useEffect(() => {
-    if (!isReady || !budgetService || !categoryId) return;
-    loadBudgets();
-  }, [isReady, budgetService, categoryId, date]); // 添加 date 到依赖数组
-
-  async function loadBudgets() {
-    if (!budgetService) return;
-    
-    try {
-      setIsLoading(true);
-      let data;
-      
-      if (date) {
-        // 如果提供了日期，按类别和月份获取预算
-        const year = date.getFullYear();
-        const month = date.getMonth() + 1; // getMonth() 返回 0-11
-        data = await budgetService.getBudgetsByCategoryAndMonth(categoryId, year, month);
-      } else {
-        // 如果没有提供日期，按类别获取所有预算（保持向后兼容）
-        data = await budgetService.getBudgetsByCategory(categoryId);
-      }
-      
-      setBudgets(data);
-    } catch (err) {
-      console.error('加载预算失败:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  }
+    if (!isReady || !categoryId) return;
+    let active = true;
+    setIsLoading(true);
+    budgetService.getBudgetsByCategory(categoryId)
+      .then(rows => {
+        if (!active) return;
+        setBudgets(day ? rows.filter(budget => {
+          const { startDate, endDate } = budgetRange(budget);
+          return day >= startDate && day <= endDate;
+        }) : rows);
+      })
+      .catch(() => { if (active) setBudgets([]); })
+      .finally(() => { if (active) setIsLoading(false); });
+    return () => { active = false; };
+  }, [isReady, budgetService, categoryId, day]);
 
   if (error) {
     return <ErrorView 
@@ -136,4 +122,4 @@ const styles = StyleSheet.create({
   selectedBudgetAmount: {
     color: '#FFFFFF',
   },
-}); 
+});
