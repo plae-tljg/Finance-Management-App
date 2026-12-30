@@ -39,7 +39,7 @@ export function useTransactionForm({ transaction, reuse, onSuccess }: UseTransac
   const useDefaults = !initial;
   const [initialDate] = useState(() => transaction ? parseTransactionDate(transaction.date) : new Date());
   const [type, setTypeState] = useState<Transaction['type']>(initial?.type ?? 'expense');
-  const [name, setName] = useState(initial?.name ?? '');
+  const [manualName, setName] = useState(initial?.name ?? '');
   const [description, setDescription] = useState(initial?.description ?? '');
   const [amount, setAmount] = useState(initial?.amount.toString() ?? '');
   const [fee, setFee] = useState(initial?.fee?.toString() ?? '');
@@ -47,7 +47,11 @@ export function useTransactionForm({ transaction, reuse, onSuccess }: UseTransac
   const [time, setTime] = useState(initialDate);
   const [selectedCategory, setCategory] = useState(initial?.categoryId ?? null);
   const [selectedCategoryName, setCategoryName] = useState('');
-  const [templateMode, setTemplate] = useState(false);
+  const [templateEnabled, setTemplate] = useState(useDefaults);
+  // Transfers temporarily suspend templates. Editing and copying always use
+  // the original name, even when the associated category has been renamed.
+  const templateMode = useDefaults && type !== 'transfer' && templateEnabled;
+  const name = templateMode ? selectedCategoryName : manualName;
   const [toAccountId, setToAccountId] = useState(initial?.toAccountId ?? null);
   const [isLoading, setLoading] = useState(false);
   const submitting = useRef(false);
@@ -135,7 +139,6 @@ export function useTransactionForm({ transaction, reuse, onSuccess }: UseTransac
     }
     setCategory(id);
     setCategoryName(label);
-    if (templateMode) setName(label);
   };
   const setType = (value: Transaction['type']) => {
     if (value === type) return;
@@ -144,20 +147,14 @@ export function useTransactionForm({ transaction, reuse, onSuccess }: UseTransac
     setChoices(null);
     setCategory(null);
     setCategoryName('');
-    if (templateMode) setName('');
-    if (value === 'transfer') {
-      setTemplate(false);
-    } else {
+    if (value !== 'transfer') {
       setToAccountId(null);
       setFee('');
     }
   };
   const setTemplateMode = (enabled: boolean) => {
+    if (!enabled && templateMode && !manualName) setName(selectedCategoryName);
     setTemplate(enabled);
-    if (enabled) {
-      setName(selectedCategoryName);
-      setDescription('');
-    }
   };
   const resetForm = () => {
     const now = new Date();
@@ -175,7 +172,7 @@ export function useTransactionForm({ transaction, reuse, onSuccess }: UseTransac
     setMethod(undefined);
     setDate(now);
     setTime(now);
-    setTemplate(false);
+    setTemplate(useDefaults);
   };
 
   const transfer = type === 'transfer';

@@ -2,6 +2,7 @@ import React, { memo } from 'react';
 import { View, StyleSheet, TouchableOpacity } from 'react-native';
 import { router } from 'expo-router';
 import { Text } from '@/components/base/Text';
+import { ChoiceGrid } from './ChoiceGrid';
 import type { Budget } from '@/services/database/schemas/Budget';
 import theme from '@/theme';
 
@@ -22,22 +23,13 @@ export const BudgetInput = memo(function BudgetInput({
   return (
     <View style={styles.container}>
       <Text variant="caption">预算（可选）</Text>
-      <View style={styles.grid}>
-        <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: selectedId === null }}
-          style={[styles.item, selectedId === null && styles.selected]} onPress={() => onSelect(null)}>
-          <Text style={[styles.label, selectedId === null && styles.selectedText]}>不关联预算</Text>
-        </TouchableOpacity>
-        {budgets.map(budget => (
-          <TouchableOpacity key={budget.id} accessibilityRole="button"
-            accessibilityState={{ selected: selectedId === budget.id }}
-            style={[styles.item, selectedId === budget.id && styles.selected]}
-            onPress={() => onSelect(selectedId === budget.id ? null : budget.id)}>
-            <Text style={[styles.label, selectedId === budget.id && styles.selectedText]}>
-              {budget.name} · ¥{budget.amount.toFixed(2)}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      <ChoiceGrid columns={2} choices={[
+        { key: 'none', label: '不关联预算', selected: selectedId === null, onPress: () => onSelect(null) },
+        ...budgets.map(budget => ({
+          key: budget.id, label: `${budget.name} · ¥${budget.amount.toFixed(2)}`,
+          selected: selectedId === budget.id, onPress: () => onSelect(selectedId === budget.id ? null : budget.id),
+        })),
+      ]} />
       {loading ? <Text variant="caption">加载预算中…</Text> : (
         <>
           {missing && <Text variant="caption">保留原预算 #{selectedId}，可选择取消关联。</Text>}
@@ -61,10 +53,5 @@ export const BudgetInput = memo(function BudgetInput({
 
 const styles = StyleSheet.create({
   container: { gap: theme.spacing.sm },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm },
-  item: { padding: theme.spacing.sm, borderRadius: theme.borderRadius.sm, backgroundColor: theme.colors.surfaceDark },
-  selected: { backgroundColor: theme.colors.primary },
-  label: { fontSize: theme.fontSize.sm, color: theme.colors.text },
-  selectedText: { color: theme.colors.white },
   link: { fontSize: theme.fontSize.sm, color: theme.colors.primaryDark, paddingVertical: theme.spacing.xs },
 });

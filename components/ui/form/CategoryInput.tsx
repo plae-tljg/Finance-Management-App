@@ -1,5 +1,6 @@
-import React, { memo, useCallback, useEffect, useState } from 'react';
-import { View, StyleSheet, TouchableOpacity } from 'react-native';
+import React, { memo, useEffect, useState } from 'react';
+import { View, StyleSheet } from 'react-native';
+import { ChoiceGrid } from './ChoiceGrid';
 import { Text } from '@/components/base/Text';
 import { useCategoryService } from '@/services/business/CategoryService';
 import { useDatabaseSetup } from '@/hooks/useDatabaseSetup';
@@ -9,11 +10,12 @@ import theme from '@/theme';
 
 interface CategoryInputProps {
   type?: Category['type'];
+  accessory?: React.ReactNode;
   selectedId: number | null;
   onSelect: (category: { id: number; name: string } | null) => void;
 }
 
-export const CategoryInput = memo(function CategoryInput({ selectedId, onSelect, type }: CategoryInputProps) {
+export const CategoryInput = memo(function CategoryInput({ selectedId, onSelect, type, accessory }: CategoryInputProps) {
   const { isReady, databaseService } = useDatabaseSetup();
   const categoryService = useCategoryService(databaseService);
   const [all, setCategories] = useState<Category[]>([]);
@@ -33,63 +35,32 @@ export const CategoryInput = memo(function CategoryInput({ selectedId, onSelect,
     loadCategories();
   }, [databaseService, isReady, categoryService]);
 
-  const handleSelect = useCallback((category: Category) => {
-    onSelect(selectedId === category.id ? null : category);
-  }, [selectedId, onSelect]);
-
   if (isLoading) {
     return <LoadingView message="加载分类..." />;
   }
 
   return (
     <View>
-      <Text style={styles.label}>类别</Text>
-      <View style={styles.grid}>
-        {categories.map(category => (
-          <TouchableOpacity key={category.id} accessibilityRole="button"
-            accessibilityState={{ selected: selectedId === category.id }}
-            style={[styles.categoryItem, selectedId === category.id && styles.selectedCategory]}
-            onPress={() => handleSelect(category)}>
-            <Text style={[styles.categoryName, selectedId === category.id && styles.selectedCategoryName]}>
-              {category.name}
-            </Text>
-          </TouchableOpacity>
-        ))}
+      <View style={styles.header}>
+        <Text style={styles.label}>类别</Text>
+        {accessory}
       </View>
+      <ChoiceGrid columns={3} choices={categories.map(category => ({
+        key: category.id, label: category.name, selected: selectedId === category.id,
+        onPress: () => onSelect(selectedId === category.id ? null : category),
+      }))} />
     </View>
   );
 });
 
 const styles = StyleSheet.create({
+  header: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    marginBottom: theme.spacing.sm,
+  },
   label: {
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.medium,
     color: theme.colors.textSecondary,
-    marginBottom: theme.spacing.sm,
-  },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    columnGap: '2%',
-  },
-  categoryItem: {
-    minHeight: 42,
-    justifyContent: 'center',
-    padding: 6,
-    backgroundColor: '#F0F3F8',
-    borderRadius: 6,
-    width: '32%',
-    marginBottom: 6,
-  },
-  selectedCategory: {
-    backgroundColor: theme.colors.primary,
-  },
-  categoryName: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.text,
-    textAlign: 'center',
-  },
-  selectedCategoryName: {
-    color: theme.colors.white,
   },
 });

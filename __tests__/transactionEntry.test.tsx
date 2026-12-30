@@ -11,7 +11,9 @@ const mockAccounts = {
   adjustAccountBalance: jest.fn(),
 };
 const mockBudgets = { getBudgetsByCategory: jest.fn() };
-const mockCategories = { getCategoryById: async () => ({ type: 'expense', name: '餐饮' }) };
+const mockCategories = {
+  getCategoryById: async (id: number) => ({ type: 'expense', name: id === 9 ? '餐饮' : '交通' }),
+};
 const mockPreferences = jest.fn();
 
 jest.mock('@/hooks/useDatabaseSetup', () => ({ useDatabaseSetup: () => ({ isReady: true }) }));
@@ -79,12 +81,55 @@ it('selects the active bank on new entries without overriding user choices or pr
   expect(defaultFundingAccount([...accounts, { id: 9, name: '银行账户', type: 'bank' }], undefined)?.id).toBe(9);
 });
 
+it('names fresh entries from the current category, including after clearing and reselecting', async () => {
+  const screen = await mount();
+  expect(screen.form.templateMode).toBe(true);
+  await act(async () => {
+    screen.form.setAmount('12');
+    screen.form.setSelectedCategory(9, '餐饮');
+  });
+  expect(screen.form.name).toBe('餐饮');
+  await act(async () => { screen.form.setSelectedCategory(null); });
+  expect(screen.form.name).toBe('');
+  await act(async () => { screen.form.setSelectedCategory(10, '交通'); });
+  expect(screen.form.name).toBe('交通');
+  await screen.save();
+  expect(mockTransactions.createTransaction).toHaveBeenCalledWith(expect.objectContaining({
+    name: '交通', categoryId: 10,
+  }));
+  expect(screen.form.name).toBe('');
+  expect(screen.form.templateMode).toBe(true);
+  screen.close();
+});
+
+it('preserves a manual name and notes across template switches, then resets after saving', async () => {
+  const screen = await mount();
+  await act(async () => { screen.form.setSelectedCategory(9, '餐饮'); });
+  act(() => screen.form.setTemplateMode(false));
+  expect(screen.form.name).toBe('餐饮');
+  act(() => {
+    screen.form.setName('周末聚会');
+    screen.form.setDescription('和朋友');
+    screen.form.setAmount('50');
+  });
+  act(() => screen.form.setTemplateMode(true));
+  expect(screen.form.name).toBe('餐饮');
+  act(() => screen.form.setTemplateMode(false));
+  await act(async () => { screen.form.refresh(); });
+  expect(screen.form.templateMode).toBe(false);
+  await screen.save();
+  expect(mockTransactions.createTransaction).toHaveBeenCalledWith(expect.objectContaining({
+    name: '周末聚会', description: '和朋友',
+  }));
+  expect(screen.form.templateMode).toBe(true);
+  screen.close();
+});
+
 it('uses defaults once, respects explicit unknowns and never adjusts the balance from the form', async () => {
   const screen = await mount();
   expect(screen.form.selectedAccount).toBe(4);
   expect(screen.form.paymentMethod).toBe('微信支付');
   await act(async () => {
-    screen.form.setName('晚餐');
     screen.form.setAmount('18.50');
     screen.form.setDate(new Date(2024, 1, 12));
     screen.form.setSelectedCategory(9);
@@ -98,7 +143,7 @@ it('uses defaults once, respects explicit unknowns and never adjusts the balance
   expect(screen.form.selectedBudget).toBeNull();
   await screen.save();
   expect(mockTransactions.createTransaction).toHaveBeenCalledWith(expect.objectContaining({
-    type: 'expense', categoryId: 9, budgetId: null, accountId: null, paymentMethod: '支付宝', amount: 18.5,
+    type: 'expense', categoryId: 9, name: '餐饮', budgetId: null, accountId: null, paymentMethod: '支付宝', amount: 18.5,
   }));
   expect(mockAccounts.adjustAccountBalance).not.toHaveBeenCalled();
   expect(screen.form.selectedAccount).toBe(4);
@@ -135,6 +180,8 @@ it('rejects same-account and negative-fee transfers and saves a valid transfer o
 
 it('clears incompatible account-specific budgets and changes only the edited columns', async () => {
   const screen = await mount({ transaction: meal });
+  expect(screen.form.templateMode).toBe(false);
+  expect(screen.form.name).toBe(meal.name);
   expect(mockPreferences).not.toHaveBeenCalled();
   act(() => {
     screen.form.setPaymentMethod(null);
@@ -164,11 +211,12 @@ it('keeps the existing payment method while converting an expense to a transfer'
 it('reuses a transaction with a current date, no stale budget or import identity', async () => {
   const now = Date.now();
   const screen = await mount({ reuse: meal });
+  expect(screen.form.templateMode).toBe(false);
   expect(screen.form.date.getTime()).toBeGreaterThanOrEqual(now);
   expect(screen.form.selectedBudget).toBeNull();
   await screen.save();
   const data = mockTransactions.createTransaction.mock.calls[0][0];
-  expect(data).toMatchObject({ amount: 12.5, accountId: 4, paymentMethod: '支付宝', categoryId: 9, budgetId: null });
+  expect(data).toMatchObject({ name: meal.name, amount: 12.5, accountId: 4, paymentMethod: '支付宝', categoryId: 9, budgetId: null });
   expect(Date.parse(data.date)).toBeGreaterThanOrEqual(now);
   for (const key of ['id', 'source', 'externalId', 'batchId']) expect(data).not.toHaveProperty(key);
   expect(mockTransactions.updateTransaction).not.toHaveBeenCalled();

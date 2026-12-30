@@ -3,6 +3,8 @@ import { act, create } from 'react-test-renderer';
 import { Text, TextInput, TouchableOpacity } from 'react-native';
 import BudgetDetailScreen from '@/app/budget/[id]';
 import BudgetDefaultsPage from '@/app/budget/defaults';
+import { BudgetAdd } from '@/components/finance/budgets/BudgetAdd';
+import { BudgetEdit } from '@/components/finance/budgets/BudgetEdit';
 import { useBudgetEditForm } from '@/hooks/useBudgetEditForm';
 import { useBudgetForm } from '@/hooks/useBudgetForm';
 import { useBudgetDefaultService } from '@/services/business/BudgetDefaultService';
@@ -89,6 +91,28 @@ it('never issues a Web transaction delete, even if budget and transaction IDs ma
   expect(await service.deleteBudget(18)).toBe(true);
   expect(mockClient.delete).toHaveBeenCalledTimes(1);
   expect(mockClient.delete).toHaveBeenCalledWith('/api/budgets/18');
+});
+
+it.each(['add', 'edit'])('keeps both types of categories selectable in the budget %s form', async mode => {
+  const categories = ['餐饮', '交通', '购物', '家用', '账单', '工资'].map((name, index) => ({
+    id: 30 + index, name, type: name === '工资' ? 'income' : 'expense', isActive: true,
+  }));
+  mockClient.get.mockResolvedValue(categories);
+  let tree!: ReturnType<typeof create>;
+  await act(async () => {
+    tree = create(mode === 'add' ? <BudgetAdd onSubmit={jest.fn()} /> : <BudgetEdit budget={plan} onSave={jest.fn()} />);
+  });
+  const button = (label: string) => tree.root.findAllByType(TouchableOpacity)
+    .find(node => node.findAllByType(Text).some(text => text.props.children === label));
+  expect(button('模板')).toBeUndefined();
+  expect(new Set(categories.map(c => button(c.name)!.parent)).size).toBe(2);
+  expect(button('交通')!.props.accessibilityState.selected).toBe(mode === 'edit');
+  act(() => button('工资')!.props.onPress());
+  expect(button('工资')!.props.accessibilityState.selected).toBe(true);
+  expect(button('交通')!.props.accessibilityState.selected).toBe(false);
+  act(() => button('工资')!.props.onPress());
+  expect(button('工资')!.props.accessibilityState.selected).toBe(false);
+  act(() => tree.unmount());
 });
 
 it('sends edited fields only, clears notes, and never updates the original amount', async () => {

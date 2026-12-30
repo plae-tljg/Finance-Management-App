@@ -1,5 +1,6 @@
 import React, { useContext, useEffect } from 'react';
-import { ScrollView, StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { ChoiceGrid } from '@/components/ui/form/ChoiceGrid';
 import { NavigationContext } from '@react-navigation/native';
 import { Text } from '@/components/base/Text';
 import {
@@ -51,30 +52,20 @@ export function TransactionFields({ form, mode }: Props) {
             excludeId={form.selectedAccount} allowUnknown={false} />
         )}
         <Text variant="caption">支付方式</Text>
-        <View style={styles.methods}>
-          {methods.map(method => (
-            <TouchableOpacity key={method ?? ''} accessibilityRole="button"
-              accessibilityState={{ selected: paymentMethod === method }}
-              style={[styles.method, paymentMethod === method && styles.selected]}
-              onPress={() => form.setPaymentMethod(method)}>
-              <Text style={[styles.methodLabel, paymentMethod === method && styles.selectedLabel]}>
-                {method ?? '未知'}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
+        <ChoiceGrid columns={3} choices={methods.map(method => ({
+          key: method ?? '', label: method ?? '未知', selected: paymentMethod === method,
+          onPress: () => form.setPaymentMethod(method),
+        }))} />
       </FormCard>
       <FormCard>
         <DateTimeSelector date={form.date} time={form.time} onDateChange={form.setDate} onTimeChange={form.setTime} />
       </FormCard>
       {!transfer && (
         <FormCard style={styles.group}>
-          {mode === 'add' && (
-            <View style={styles.template}>
-              <TemplateToggle active={templateMode} onToggle={() => form.setTemplateMode(!templateMode)} />
-            </View>
-          )}
           <CategoryInput type={type} selectedId={form.selectedCategory}
+            accessory={mode === 'add' && (
+              <TemplateToggle active={templateMode} onToggle={() => form.setTemplateMode(!templateMode)} />
+            )}
             onSelect={category => form.setSelectedCategory(category?.id ?? null, category?.name)} />
           {form.selectedCategory != null && (
             <BudgetInput key={form.selectedCategory} selectedId={form.selectedBudget} budgets={form.budgets}
@@ -86,7 +77,8 @@ export function TransactionFields({ form, mode }: Props) {
       <FormCard style={styles.group}>
         <NameInput value={form.name} onChange={form.setName} disabled={templateMode}
           placeholder={transfer ? '转账（可选）' : templateMode ? '点击类别自动填充' : '输入交易名称'} />
-        <DescriptionInput value={form.description} onChange={form.setDescription} templateMode={templateMode} />
+        <DescriptionInput value={form.description} onChange={form.setDescription}
+          templateMode={templateMode && type === 'expense' && form.selectedCategoryName === '餐饮'} />
       </FormCard>
       <SubmitButton onPress={form.submit} loading={form.isLoading} label={mode === 'reuse' ? '保存为新交易' : '保存'} />
     </ScrollView>
@@ -100,11 +92,4 @@ const styles = StyleSheet.create({
   fee: { marginTop: theme.spacing.sm, gap: theme.spacing.sm },
   input: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: theme.borderRadius.sm,
     padding: theme.spacing.md, color: theme.colors.text, fontSize: theme.fontSize.md },
-  template: { alignItems: 'flex-end' },
-  methods: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm },
-  method: { backgroundColor: '#F0F3F8', flexGrow: 1, flexBasis: '30%', minHeight: 42,
-    alignItems: 'center', justifyContent: 'center', padding: 6, borderRadius: theme.borderRadius.md },
-  methodLabel: { color: theme.colors.text, fontSize: theme.fontSize.sm },
-  selected: { backgroundColor: theme.colors.primary },
-  selectedLabel: { color: theme.colors.white },
 });

@@ -1,6 +1,7 @@
-import React, { memo, useCallback, useState } from 'react';
-import { View, StyleSheet, TextInput, TouchableOpacity } from 'react-native';
+import React, { memo } from 'react';
+import { View, StyleSheet, TextInput } from 'react-native';
 import { Text } from '@/components/base/Text';
+import { ChoiceGrid } from './ChoiceGrid';
 import theme from '@/theme';
 
 const TEMPLATE_OPTIONS = ['午餐', '午餐晚餐', '午餐面包', '午餐晚餐面包', '晚餐', '早餐'];
@@ -18,35 +19,16 @@ export const DescriptionInput = memo(function DescriptionInput({
   templateMode = false,
   templateHint = '快速选择或输入自定义描述'
 }: DescriptionInputProps) {
-  const handleTemplateSelect = useCallback((option: string) => {
-    onChange(value === option ? '' : option);
-  }, [value, onChange]);
-
   if (templateMode) {
     return (
       <View style={styles.container}>
         <Text style={styles.label}>描述</Text>
         <View>
           <Text style={styles.templateHint}>{templateHint}</Text>
-          <View style={styles.templateOptions}>
-            {TEMPLATE_OPTIONS.map((option) => (
-              <TouchableOpacity
-                key={option}
-                style={[
-                  styles.templateOption,
-                  value === option && styles.templateOptionActive
-                ]}
-                onPress={() => handleTemplateSelect(option)}
-              >
-                <Text style={[
-                  styles.templateOptionText,
-                  value === option && styles.templateOptionTextActive
-                ]}>
-                  {option}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+          <ChoiceGrid columns={3} choices={TEMPLATE_OPTIONS.map(option => ({
+            key: option, label: option, selected: value === option,
+            onPress: () => onChange(value === option ? '' : option),
+          }))} />
           <TextInput
             style={[styles.input, styles.customInput]}
             placeholder="或输入自定义描述"
@@ -101,30 +83,5 @@ const styles = StyleSheet.create({
     fontSize: theme.fontSize.xs,
     color: theme.colors.textTertiary,
     marginBottom: theme.spacing.sm,
-  },
-  templateOptions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: theme.spacing.sm,
-  },
-  templateOption: {
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.borderRadius.sm,
-    backgroundColor: theme.colors.surfaceDark,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-  },
-  templateOptionActive: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
-  },
-  templateOptionText: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.textSecondary,
-  },
-  templateOptionTextActive: {
-    color: theme.colors.white,
-    fontWeight: theme.fontWeight.medium,
   },
 });

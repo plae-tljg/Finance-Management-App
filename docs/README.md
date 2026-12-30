@@ -1,6 +1,6 @@
 # 财务管理应用 - 项目文档
 
-**[1.5.0 图文指南](./USER_GUIDE.md)** · 手动记账、支付习惯、三步复盘、截图草稿、小鲸舞团和本机 SQL 终端。
+**[1.5.1 图文指南](./USER_GUIDE.md)** · 手动记账、支付习惯、三步复盘、截图草稿、小鲸舞团和本机 SQL 终端。
 
 <img src="screens/home.png" width="205" alt="首页示例账本"> <img src="screens/entry.png" width="205" alt="Android 交易表单"> <img src="screens/review.png" width="205" alt="月末复盘">
 
